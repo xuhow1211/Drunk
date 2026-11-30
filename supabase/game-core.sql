@@ -4,7 +4,8 @@
 --         game_player_dice、game_actions、player_statistics
 -- RPC：start_game／submit_bid／challenge_bid／sync_timeout（Phase 3）、
 --      replay_room（Phase 4：房主重開回到等待中）、
---      ack_reveal（開盅全員確認後才起跳下一回合倒數）
+--      ack_reveal（開盅全員確認後才起跳下一回合倒數）、
+--      resume_game_info（斷線重連：查本人可繼續的進行中對局）
 -- 寫入一律走 RPC（security definer）；RLS 僅開放 select，
 -- game_player_dice 私有列僅本人可讀（realtime 依 RLS 過濾）。
 -- 冪等：可重複執行（資料表 if not exists、publication 先查再加、
@@ -796,3 +797,28 @@ begin
   update game_rooms set status = 'waiting', last_activity_at = now()
     where room_id = target;
 end $$;
+
+-- ============ 斷線重連：查本人可繼續的進行中對局 ============
+
+-- 本人有沒有「可繼續」的對局：房間仍 playing、本人為該房成員、
+-- 且在本局玩家狀態中未被淘汰。條件全部成立時取 started_at 最新一筆，
+-- 否則回傳空集合（前端視為無對局、不顯示提示）。
+-- 公開表本可讀，包成 security definer RPC 是為了把「可繼續」的判定
+-- 收斂單一來源（前端不各自拼查詢）；回形 session_id／room_id 供導向。
+create or replace function resume_game_info()
+returns table (
+  session_id bigint,
+  room_id    text
+)
+language sql stable security definer set search_path = public as $$
+  select s.id, s.room_id
+    from game_sessions s
+    join game_rooms r on r.room_id = s.room_id
+    join game_room_players p on p.room_id = s.room_id and p.user_id = auth.uid()
+    join game_player_state ps on ps.session_id = s.id
+                             and ps.user_id = auth.uid()
+                             and ps.eliminated = false
+    where r.status = 'playing'
+    order by s.started_at desc
+    limit 1
+$$;

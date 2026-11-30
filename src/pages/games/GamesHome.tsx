@@ -3,12 +3,16 @@
  *
  * 三大卡：創建房間（點擊即建房並跳轉大廳）、加入房間（6 碼英數輸入）、
  * 個人戰績（Phase 3 結算功能前的佔位卡，不可點）。
+ * 掛載時另查詢「可繼續」的進行中對局（resume_game_info）：有結果時在
+ * 卡片區上方顯示回場提示卡，導向 /games/play/:sessionId。
  * 未登入或會員功能未啟用時由 GamesAuthGate 攔下。
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { createGameRoom, joinGameRoom } from '../../lib/games/roomClient';
+import { fetchResumeInfo } from '../../lib/games/gameClient';
+import type { ResumeInfo } from '../../lib/games/gameClient';
 import { normalizeRoomInput, validateRoomInput } from '../../lib/games/roomValidate';
 import { GamesAuthGate } from './GamesAuthGate';
 
@@ -136,6 +140,62 @@ function StatsPlaceholderCard() {
   );
 }
 
+/** 回場提示卡的參數。 */
+interface ResumeBannerProps {
+  /** 可繼續的對局資訊。 */
+  info: ResumeInfo;
+}
+
+/**
+ * 回場提示卡：中離後回站、仍有進行中對局時的醒目提示（panel＋neon 樣式），
+ * 主按鈕「繼續遊戲」導向 /games/play/:sessionId。
+ *
+ * @param props 卡片參數
+ */
+function ResumeBanner(props: ResumeBannerProps) {
+  const navigate = useNavigate();
+  return (
+    <section
+      aria-label="有對局正在進行中"
+      data-testid="resume-banner"
+      className="panel mt-6 flex flex-col items-center gap-3 border-neon-gold/60 p-5 text-center sm:flex-row sm:justify-between sm:gap-4 sm:text-left"
+    >
+      <div>
+        <h2 className="font-display text-lg font-bold text-ink">有對局正在進行中</h2>
+        <p className="mt-1 text-sm text-ink-muted">
+          房間 {props.info.roomId} 的吹牛對局還在等你回場
+        </p>
+      </div>
+      <button
+        type="button"
+        onClick={() => navigate(`/games/play/${props.info.sessionId}`)}
+        className="min-h-[44px] w-full shrink-0 rounded-full border border-neon-gold/70 bg-neon-gold/25 px-6 text-sm font-bold text-ink transition hover:bg-neon-gold/40 sm:w-auto"
+      >
+        繼續遊戲
+      </button>
+    </section>
+  );
+}
+
+/**
+ * 回場提示的查詢容器：掛載時呼叫 fetchResumeInfo。
+ * 三態：載入中與無對局皆不顯示；有可繼續對局才顯示提示卡。
+ */
+function ResumeGate() {
+  const [info, setInfo] = useState<ResumeInfo | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    void fetchResumeInfo().then((value) => {
+      if (!cancelled) setInfo(value);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  if (!info) return null;
+  return <ResumeBanner info={info} />;
+}
+
 /**
  * /games 遊戲首頁。
  */
@@ -150,6 +210,7 @@ export function GamesHome() {
               線上多人吹牛骰子：建立房間或用房間 ID 加入，每人擲骰、喊牌比膽量。
             </p>
           </header>
+          <ResumeGate />
           <div className="mt-8 grid grid-cols-1 gap-4 sm:grid-cols-3">
             <CreateRoomCard />
             <JoinRoomCard />
