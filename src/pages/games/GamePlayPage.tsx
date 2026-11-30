@@ -41,10 +41,8 @@ import { BID_FACE_RANGE, isValidBid } from '../../lib/games/bidRules';
 import { GAMES_LINK_BTN, GamesAuthGate } from './GamesAuthGate';
 
 /** 開盅顯示的停留上限毫秒數（之後自動切回新回合視圖，可提前關閉）。 */
-const REVEAL_SHOW_MAX_MS = 6000;
 
 /** 開盅顯示的停留下限毫秒數（短回合仍看得清開盅結果）。 */
-const REVEAL_SHOW_MIN_MS = 1500;
 
 /** 倒數警示門檻（秒）：剩餘 ≤ 5 秒改為警示色。 */
 const COUNTDOWN_WARN_SECONDS = 5;
@@ -618,15 +616,15 @@ function RevealPanel(props: RevealPanelProps) {
           </p>
         ) : null}
         <p className="mt-3 text-center text-xs text-ink-muted">
-          稍後自動收起，可提前關閉。
+          全員各自確認後，下一輪倒數才會開始。
         </p>
         <button
           type="button"
           onClick={props.onClose}
           data-testid="reveal-close"
-          className="mt-2 min-h-[44px] w-full rounded-full border border-white/20 bg-white/10 px-5 text-sm font-semibold text-ink transition hover:bg-white/20"
+          className="mt-2 min-h-[44px] w-full rounded-full border border-neon-cyan/60 bg-neon-cyan/15 px-5 text-sm font-semibold text-neon-cyan transition hover:bg-neon-cyan/25"
         >
-          關閉（留下摘要）
+          確認，開始下一輪
         </button>
       </div>
     </div>
@@ -924,12 +922,6 @@ function PlayDetail() {
   const [revealSummary, setRevealSummary] = useState<
     { roundNo: number; entries: RevealEntry[]; note: string | null } | null
   >(null);
-  const revealTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  // 開盅停留時長：上限 REVEAL_SHOW_MAX_MS，並留出回合時限 800ms 的操作空間
-  const revealShowMs = Math.min(
-    REVEAL_SHOW_MAX_MS,
-    Math.max(REVEAL_SHOW_MIN_MS, (session?.turnSeconds ?? 8) * 1000 - 800),
-  );
   // 逾時代打提示（一次性；顯示 PROXY_NOTICE_MS 後自動收起）
   const [proxyNotice, setProxyNotice] = useState<string | null>(null);
   const proxyNoticeTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -974,8 +966,8 @@ function PlayDetail() {
     proxyNoticeTimerRef.current = setTimeout(() => setProxyNotice(null), PROXY_NOTICE_MS);
   };
 
-  // 開盅顯示共用入口：以「回合＋手數」為鍵去重，展開後停留 revealShowMs
-  // （可由關閉鈕提前收起）。兩條來源：(1) 訂閱事件 onReveal——challenge_bid
+  // 開盅顯示共用入口：以「回合＋手數」為鍵去重，覆蓋不自動消失，
+  // 由「確認，開始下一輪」或全員確認轉入 bidding 收起。兩條來源：(1) 訂閱事件 onReveal——challenge_bid
   // 的開盅事件與下一回合在同一交易送出且間隔極短，批次更新可能跳過中間
   // 渲染，不能只靠 (2) 下方的回合狀態 effect（重新整理時抓到既有開盅列）。
   const applyReveal = (target: GameRound) => {
@@ -990,31 +982,33 @@ function PlayDetail() {
     };
     setRevealSummary(null);
     setRevealView(view);
-    clearTimeout(revealTimerRef.current);
-    revealTimerRef.current = setTimeout(() => {
-      setRevealView(null);
-      setRevealSummary(view);
-    }, revealShowMs);
+
   };
   const applyRevealRef = useRef(applyReveal);
   applyRevealRef.current = applyReveal;
 
-  /** 立即關閉開盅（覆蓋 → 摘要條），並清掉自動關閉計時。 */
+  /** 確認看過開盅並收起（覆蓋 → 摘要條）；ack 冪等，失敗不阻擋關閉。 */
   const closeRevealNow = () => {
     const current = revealView;
     if (!current) return;
-    clearTimeout(revealTimerRef.current);
     setRevealView(null);
     setRevealSummary({ ...current });
+    void ackReveal(sessionId).catch(() => {
+      // ack 失敗（含 resolving 過場）不上錯誤；摘要條保留、可自行再確認
+    });
   };
 
   useEffect(() => {
     if (!round || !round.reveal || session?.winner) return;
     applyRevealRef.current(round);
   }, [round, session?.winner]);
+  // 全員確認（或確認逾時代為確認）轉入 bidding：覆蓋自動收起、留下摘要
+  useEffect(() => {
+    if (!revealView || round?.status !== 'bidding') return;
+    closeRevealNow();
+  }, [round, revealView]);
   useEffect(
     () => () => {
-      clearTimeout(revealTimerRef.current);
       clearTimeout(proxyNoticeTimerRef.current);
       for (const timer of proxyDetectTimersRef.current) clearTimeout(timer);
     },
@@ -1281,3 +1275,4 @@ export function GamePlayPage() {
     </GamesAuthGate>
   );
 }
+

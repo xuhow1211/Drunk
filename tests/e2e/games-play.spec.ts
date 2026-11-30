@@ -37,9 +37,6 @@ const USER_B = { email: 'e2e-p3-b@example.test', name: '核心B' };
 /** 測試帳號共用的密碼（與主控啟動時的設定一致）。 */
 const TEST_PASSWORD = process.env.E2E_GAME_PASSWORD ?? 'dice-e2e-pass';
 
-/** 開盅覆蓋的自動關閉上限（SQL 端停留上限 6 秒，此處放寬到 15 秒等它隱藏）。 */
-const REVEAL_HIDE_TIMEOUT = 15_000;
-
 /**
  * 以 UI 完成登入，成功後回到首頁。
  *
@@ -646,31 +643,23 @@ test.describe('吹牛骰子遊戲核心', () => {
       await expect(target.getByTestId('reveal-panel')).toBeVisible({ timeout: 10_000 });
       await expect(target.getByTestId('resolve-note')).toContainText('質疑');
     }
-    // A 提前關閉開盅（思考時間短於覆蓋停留上限時不被吃掉回合）：立即隱藏，
-    // 並在畫面內留下可收合的開盅摘要（不遮擋操作區）
+    // 開盅覆蓋不自動消失：雙方各按「確認，開始下一輪」收起並完成確認
+    for (const target of [page, pageB]) {
+      await expect(target.getByTestId('reveal-panel')).toBeVisible({ timeout: 10_000 });
+      await expect(target.getByTestId('resolve-note')).toContainText('質疑');
+    }
+
+    // A 確認並關閉：覆蓋即收起、留下摘要，ack 進度為 1／2
     await page.getByTestId('reveal-close').click();
     await expect(page.getByTestId('reveal-panel')).toBeHidden();
     await expect(page.getByTestId('reveal-summary')).toBeVisible();
-    // B 視角不動，等覆蓋停留後自動關閉
-    await expect(pageB.getByTestId('reveal-panel')).toBeHidden({ timeout: REVEAL_HIDE_TIMEOUT });
-
-    // 開盅確認：新回合落在 await_ack，雙方（存活玩家）都看到確認面板，
-    // 進度為 0／2；開盅結果的顯示不受「第 2 輪」頂列影響（回合已先建立）
-    for (const target of [page, pageB]) {
-      await expect(target.getByTestId('ack-panel')).toBeVisible();
-      await expect(target.getByTestId('ack-progress')).toContainText('待全員確認（0／2）');
-      await expect(target.getByText('第 2 輪')).toBeVisible();
-    }
-
-    // A 確認：雙方進度更新為 1／2，A 的按鈕消失改為等待提示
-    await page.getByTestId('ack-reveal').click();
     await expect(page.getByTestId('ack-progress')).toContainText('1／2', { timeout: 10_000 });
     await expect(pageB.getByTestId('ack-progress')).toContainText('1／2', { timeout: 10_000 });
-    await expect(page.getByTestId('ack-reveal')).toHaveCount(0);
-    await expect(page.getByTestId('ack-panel')).toContainText('已確認，等待其他玩家');
 
-    // B 確認：全員確認完成，回合轉入 bidding（確認面板由操作區取代）
-    await pageB.getByTestId('ack-reveal').click();
+    // B 確認並關閉：全員確認後回合轉入 bidding（B 的覆蓋自動收起）
+    await pageB.getByTestId('reveal-close').click();
+    await expect(pageB.getByTestId('reveal-panel')).toBeHidden();
+    await expect(pageB.getByTestId('reveal-summary')).toBeVisible();
     for (const target of [page, pageB]) {
       await expect(target.getByTestId('ack-panel')).toBeHidden({ timeout: 10_000 });
     }
