@@ -19,6 +19,9 @@
  *      冪等不重複處理；await_ack 逾期代全員確認並轉入喊牌。
  *   4. 房主重開：結案房間以 replay_room 轉回 waiting（成員保留、冪等），
  *      大廳可再次開局；UI 結算卡顯示戰績並可由房主按鈕重開。
+ *   5. 斷線重連：遊戲中關頁離席後回站（／games）出現「有對局正在進行中」
+ *      提示卡，「繼續遊戲」導回 play 頁（當前回合與骰子同步）；回房間頁
+ *      初始載入即 playing 時自動導回；join_room 成員在 playing 重入被放行。
  */
 import { expect, test, type Page } from '@playwright/test';
 
@@ -826,5 +829,54 @@ test.describe('吹牛骰子遊戲核心', () => {
     await expect(page.getByTestId('ended-panel')).toHaveCount(0);
 
     expect(consoleErrors).toEqual([]);
+  });
+
+  test('斷線重連：關頁回站出現提示卡導回 play 頁、房間頁自動導向、成員重入被放行', async ({ browser }) => {
+    test.setTimeout(180_000);
+    const consoleErrors: string[] = [];
+    const { roomId, sessionId } = await setupSession({ diceCount: 5, turnSeconds: 15 });
+
+    // join_room 重排驗證：playing 期間成員重入＝回場
+    // （重排前會被「房間已開始，無法加入」擋下）
+    await callRpc(tokenB, 'join_room', { p_room_id: roomId });
+
+    // B 進入 play 頁確認身在局內，隨後關閉整個 context 模擬中離（關頁／斷線）
+    const contextB = await browser.newContext({
+      viewport: { width: 1440, height: 900 },
+      locale: 'zh-TW',
+    });
+    const pageB = await contextB.newPage();
+    await uiSignIn(pageB, USER_B.email);
+    await pageB.goto(`/games/play/${sessionId}`);
+    await expect(pageB.getByTestId('my-dice')).toBeVisible({ timeout: 20_000 });
+    await contextB.close();
+
+    // B 以全新 context 登入後直接開 /games：提示卡出現（房間 ID 與按鈕）
+    const contextB2 = await browser.newContext({
+      viewport: { width: 1440, height: 900 },
+      locale: 'zh-TW',
+    });
+    const pageB2 = await contextB2.newPage();
+    pageB2.on('pageerror', (error) => consoleErrors.push(`B: ${error.message}`));
+    await uiSignIn(pageB2, USER_B.email);
+    await pageB2.goto('/games');
+    const banner = pageB2.getByTestId('resume-banner');
+    await expect(banner).toBeVisible({ timeout: 15_000 });
+    await expect(banner).toContainText('有對局正在進行中');
+    await expect(banner).toContainText(`房間 ${roomId} 的吹牛對局還在等你回場`);
+
+    // 「繼續遊戲」導向本局 play 頁，且畫面同步當前對局（自己的骰子與回合）
+    await banner.getByRole('button', { name: '繼續遊戲' }).click();
+    await expect(pageB2).toHaveURL(new RegExp(`/games/play/${sessionId}`));
+    await expect(pageB2.getByTestId('my-dice')).toBeVisible({ timeout: 15_000 });
+    await expect(pageB2.getByText(/第 \d+ 輪/)).toBeVisible();
+
+    // 回房間頁（初始載入時就已 playing）：自動導回 play 頁，不停留在大廳
+    await pageB2.goto(`/games/room/${roomId}`);
+    await expect(pageB2).toHaveURL(new RegExp(`/games/play/${sessionId}`), { timeout: 15_000 });
+    await expect(pageB2.getByTestId('my-dice')).toBeVisible({ timeout: 15_000 });
+
+    expect(consoleErrors).toEqual([]);
+    await contextB2.close();
   });
 });

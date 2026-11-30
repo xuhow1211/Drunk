@@ -9,6 +9,8 @@
  *      只會收到本人那列），輪次與骰子狀態全部由訂閱維護。
  *   3. fetchLatestSessionId(roomId)：大廳在房間轉 playing 後找出本局，
  *      導向 /games/play/:sessionId。
+ *   4. fetchResumeInfo()：斷線重連——查本人可繼續的進行中對局
+ *      （resume_game_info），供 /games 首頁顯示「繼續遊戲」提示卡。
  *
  * supabase-js 依專案慣例以動態匯入載入，不進入主 bundle。
  */
@@ -113,6 +115,35 @@ export async function ackReveal(sessionId: number): Promise<void> {
 export async function replayGameRoom(roomId: string): Promise<void> {
   const client = await loadClient();
   await callRpc(client, 'replay_room', { p_room_id: roomId });
+}
+
+/** 可繼續對局的資訊（resume_game_info 回傳列對應的前端形狀）。 */
+export interface ResumeInfo {
+  /** 進行中對局的 session id（導向 /games/play/:id 用）。 */
+  sessionId: number;
+  /** 房間 ID（提示卡顯示用）。 */
+  roomId: string;
+}
+
+/**
+ * 查詢本人「可繼續」的進行中對局（resume_game_info；斷線重連回場提示用）。
+ * 沒有符合的對局時回 null；RPC 失敗（含尚未部署）時也回 null——
+ * 提示卡非關鍵路徑，失敗不阻擋首頁的其他功能。
+ *
+ * @returns 可繼續對局的 sessionId／roomId；無對局或查詢失敗為 null
+ */
+export async function fetchResumeInfo(): Promise<ResumeInfo | null> {
+  try {
+    const client = await loadClient();
+    const { data, error } = (await client.rpc('resume_game_info')) as RawRpcResult<
+      Array<{ session_id: number; room_id: string }>
+    >;
+    if (error) return null;
+    const row = data?.[0];
+    return row ? { sessionId: row.session_id, roomId: row.room_id } : null;
+  } catch {
+    return null;
+  }
 }
 
 /** 讀取單一局況快照（不存在時為 null）。 */

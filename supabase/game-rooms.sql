@@ -143,6 +143,8 @@ begin
 end $$;
 
 -- 加入房間：驗存在、狀態、人數；已是成員則冪等返回。
+-- 成員檢查置於狀態檢查「之前」：遊戲已開始（playing）時，成員重入即為
+-- 斷線重連回場（更新活動時間後返回）；非成員在非 waiting 才被拒絕。
 create or replace function join_room(p_room_id text) returns void
 language plpgsql security definer set search_path = public as $$
 declare
@@ -163,17 +165,17 @@ begin
   if not found then
     raise exception '房間不存在';
   end if;
+  -- 冪等重入（斷線回場）：已是成員只更新活動時間；即使狀態已 playing 亦放行
+  if exists (select 1 from game_room_players
+             where room_id = target and user_id = uid) then
+    update game_rooms set last_activity_at = now() where room_id = target;
+    return;
+  end if;
   if current_status <> 'waiting' then
     raise exception '房間已開始，無法加入';
   end if;
   if member_count >= 8 then
     raise exception '房間已滿';
-  end if;
-  -- 冪等重入：已是成員只更新活動時間
-  if exists (select 1 from game_room_players
-             where room_id = target and user_id = uid) then
-    update game_rooms set last_activity_at = now() where room_id = target;
-    return;
   end if;
 
   select coalesce(max(seat), 0) + 1 into next_seat
