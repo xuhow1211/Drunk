@@ -76,10 +76,12 @@ function isSupabaseConfigured(): boolean {
  */
 async function loadAppData(): Promise<LoadedData> {
   if (isSupabaseConfigured()) {
-    const { getSupabaseClient } = await import('./supabase');
+    const [{ getSupabaseClient }, { loadSupabaseData }] = await Promise.all([
+      import('./supabase'),
+      import('./supabaseData'),
+    ]);
     const client = getSupabaseClient();
     if (client) {
-      const { loadSupabaseData } = await import('./supabaseData');
       return loadSupabaseData(client).catch(() => loadStaticData());
     }
   }

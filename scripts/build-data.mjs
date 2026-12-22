@@ -246,17 +246,17 @@ function readJsonIfExists(filePath) {
 }
 
 /**
- * 將同一份 JSON 同步寫入 src/data 與 public/data 兩處。
+ * 將同一份資料寫入 src/data 與 public/data 兩處。
  *
- * 內容完全相同：src/data 供單元測試 import；public/data 供 runtime fetch。
+ * src/data 維持縮排格式供單元測試 import 與 git diff 檢視（data:check）；
+ * public/data 輸出 minify 格式以縮減 runtime 下載體積。
  *
  * @param {string} fileName 檔名
- * @param {string} content JSON 字串
+ * @param {object} payload JSON 物件
  */
-function writeOut(fileName, content) {
-  const text = content + '\n';
-  fs.writeFileSync(path.join(OUT_DIR, fileName), text, 'utf8');
-  fs.writeFileSync(path.join(PUBLIC_DATA_DIR, fileName), text, 'utf8');
+function writeOut(fileName, payload) {
+  fs.writeFileSync(path.join(OUT_DIR, fileName), JSON.stringify(payload, null, 2) + '\n', 'utf8');
+  fs.writeFileSync(path.join(PUBLIC_DATA_DIR, fileName), JSON.stringify(payload) + '\n', 'utf8');
 }
 
 /**
@@ -844,8 +844,8 @@ function main() {
     recipes,
   };
 
-  writeOut('ingredients.json', JSON.stringify(catalog, null, 2));
-  writeOut('cocktails.json', JSON.stringify(dataset, null, 2));
+  writeOut('ingredients.json', catalog);
+  writeOut('cocktails.json', dataset);
 
   // 6. 統計
   const popularCount = stats.collectionCounts.popular ?? 0;

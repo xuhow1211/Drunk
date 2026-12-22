@@ -57,7 +57,10 @@ export function RecipeCard({ recipe, delay = 0 }: RecipeCardProps) {
             <img
               src={recipe.photoUrl}
               alt={`${recipe.nameZh} 示意照片`}
+              width={400}
+              height={300}
               loading="lazy"
+              decoding="async"
               className="aspect-[4/3] w-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
             />
             <span className="absolute bottom-2 left-3 flex items-center gap-1.5 rounded-full bg-night-900/70 px-2.5 py-1 text-xs font-semibold text-white/95 backdrop-blur-sm">

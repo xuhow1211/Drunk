@@ -344,7 +344,10 @@ function RecipePicture({ recipe }: { recipe: Recipe }) {
           <img
             src={recipe.photoUrl}
             alt={`${recipe.nameZh} 示意照片`}
-            loading="lazy"
+            width={640}
+            height={360}
+            decoding="async"
+            fetchPriority="high"
             onError={() => setPhotoFailed(true)}
             /* 載入中顯示低對比 placeholder 底（微光漸層），img 載入後蓋過 */
             className="aspect-video w-full rounded-xl border border-white/10 bg-night-800 bg-[linear-gradient(105deg,rgba(255,255,255,0.04)_30%,rgba(255,255,255,0.1)_50%,rgba(255,255,255,0.04)_70%)] object-cover"
@@ -355,7 +358,9 @@ function RecipePicture({ recipe }: { recipe: Recipe }) {
         <img
           src={glassIllustrationUrl(recipe.glass)}
           alt={`${recipe.nameZh} 示意插畫`}
-          loading="lazy"
+          width={640}
+          height={360}
+          decoding="async"
           className="aspect-video w-full rounded-xl border border-white/10"
         />
       )}

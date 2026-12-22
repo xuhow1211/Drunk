@@ -20,7 +20,6 @@ import {
   parseVolumePreference,
   pickRandomChannel,
 } from '../lib/barMusic';
-import { createAmbientSynth } from '../lib/ambientSynth';
 import type { AmbientSynth } from '../lib/ambientSynth';
 import type { BarMusicChannel, BarMusicVolumePreference } from '../lib/barMusic';
 
@@ -187,23 +186,41 @@ export function useBarMusic(): BarMusicController {
     if (disposedRef.current) return;
     stopStream();
     synthModeRef.current = true;
+    setStatus('offline');
 
-    if (!synthRef.current) {
-      synthRef.current = createAmbientSynth();
+    const startSynth = (synth: AmbientSynth) => {
+      if (disposedRef.current || statusRef.current === 'paused' || statusRef.current === 'dismissed') {
+        return;
+      }
+      synth.setVolume(isMutedRef.current ? 0 : volumeRef.current);
+      void synth
+        .start()
+        .then(() => {
+          if (disposedRef.current) return;
+          // 沒有使用者互動時，AudioContext 會停在 suspended（靜音），
+          // 介面要據此提示使用者點一下才能聽到聲音。
+          setSynthRunning(synth.isRunning());
+        })
+        .catch(() => {
+          // 合成音也開不起來（例如環境不支援 Web Audio）就維持離線模式
+        });
+    };
+
+    if (synthRef.current) {
+      startSynth(synthRef.current);
+      return;
     }
-    synthRef.current.setVolume(isMutedRef.current ? 0 : volumeRef.current);
-    void synthRef.current
-      .start()
-      .then(() => {
+
+    void import('../lib/ambientSynth')
+      .then(({ createAmbientSynth }) => {
         if (disposedRef.current) return;
-        // 沒有使用者互動時，AudioContext 會停在 suspended（靜音），
-        // 介面要據此提示使用者點一下才能聽到聲音。
-        setSynthRunning(synthRef.current?.isRunning() ?? false);
+        const synth = synthRef.current ?? createAmbientSynth();
+        synthRef.current = synth;
+        startSynth(synth);
       })
       .catch(() => {
-        // 合成音也開不起來（例如環境不支援 Web Audio）就維持離線模式
+        // 動態模組載入失敗時維持離線模式提示
       });
-    setStatus('offline');
   }, [stopStream]);
 
   /** 掛載時建立音訊元素。 */

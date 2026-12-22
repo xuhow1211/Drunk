@@ -6,7 +6,7 @@
  * 同時把原本頁面的 Location 存進路由 state，
  * 因此抽屜開啟時底下的頁面不會被卸載，關閉後也能回到原處。
  */
-import { useCallback, useEffect, useMemo } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo } from 'react';
 import type { ReactNode } from 'react';
 import {
   BrowserRouter,
@@ -19,19 +19,41 @@ import {
 } from 'react-router-dom';
 import type { Location } from 'react-router-dom';
 import { Layout } from './components/Layout';
-import { RecipeDrawer } from './components/RecipeDrawer';
 import { useCocktails } from './hooks/useCocktails';
 import { HOME_LOCATION } from './hooks/useRecipeNav';
 import { BarMusicPlayer } from './components/BarMusicPlayer';
-import { Classic } from './pages/Classic';
-import { Auth } from './pages/Auth';
-import { Easy } from './pages/Easy';
 import { Home } from './pages/Home';
-import { Match } from './pages/Match';
-import { Popular } from './pages/Popular';
-import { GamesHome } from './pages/games/GamesHome';
-import { GameRoomPage } from './pages/games/GameRoomPage';
-import { GamePlayPage } from './pages/games/GamePlayPage';
+
+const RecipeDrawer = lazy(() =>
+  import('./components/RecipeDrawer').then((module) => ({ default: module.RecipeDrawer })),
+);
+const Classic = lazy(() =>
+  import('./pages/Classic').then((module) => ({ default: module.Classic })),
+);
+const Popular = lazy(() =>
+  import('./pages/Popular').then((module) => ({ default: module.Popular })),
+);
+const Easy = lazy(() => import('./pages/Easy').then((module) => ({ default: module.Easy })));
+const Match = lazy(() => import('./pages/Match').then((module) => ({ default: module.Match })));
+const Auth = lazy(() => import('./pages/Auth').then((module) => ({ default: module.Auth })));
+const GamesHome = lazy(() =>
+  import('./pages/games/GamesHome').then((module) => ({ default: module.GamesHome })),
+);
+const GameRoomPage = lazy(() =>
+  import('./pages/games/GameRoomPage').then((module) => ({ default: module.GameRoomPage })),
+);
+const GamePlayPage = lazy(() =>
+  import('./pages/games/GamePlayPage').then((module) => ({ default: module.GamePlayPage })),
+);
+
+/** 懶載入路由切換時的輕量過渡畫面。 */
+function RouteFallback() {
+  return (
+    <div className="flex min-h-[40vh] items-center justify-center px-6 text-center">
+      <p className="text-sm text-ink-muted">頁面載入中……</p>
+    </div>
+  );
+}
 
 /**
  * 待資料就緒的顯示。
@@ -159,26 +181,30 @@ function Shell() {
   return (
     <>
       {/* 主頁面：抽屜開啟時渲染背景頁面，保持底頁不被卸載 */}
-      <Routes location={background ?? location}>
-        <Route element={<Layout />}>
-          <Route path="/" element={<Home />} />
-          <Route path="/classic" element={<Classic />} />
-          <Route path="/popular" element={<Popular />} />
-          <Route path="/easy" element={<Easy />} />
-          <Route path="/match" element={<Match />} />
-          <Route path="/recipe/:id" element={<RecipeBackdrop />} />
-          <Route path="/auth" element={<Auth />} />
-          <Route path="/games" element={<GamesHome />} />
-          <Route path="/games/room/:roomId" element={<GameRoomPage />} />
-          <Route path="/games/play/:sessionId" element={<GamePlayPage />} />
-          <Route path="*" element={<NotFound />} />
-        </Route>
-      </Routes>
+      <Suspense fallback={<RouteFallback />}>
+        <Routes location={background ?? location}>
+          <Route element={<Layout />}>
+            <Route path="/" element={<Home />} />
+            <Route path="/classic" element={<Classic />} />
+            <Route path="/popular" element={<Popular />} />
+            <Route path="/easy" element={<Easy />} />
+            <Route path="/match" element={<Match />} />
+            <Route path="/recipe/:id" element={<RecipeBackdrop />} />
+            <Route path="/auth" element={<Auth />} />
+            <Route path="/games" element={<GamesHome />} />
+            <Route path="/games/room/:roomId" element={<GameRoomPage />} />
+            <Route path="/games/play/:sessionId" element={<GamePlayPage />} />
+            <Route path="*" element={<NotFound />} />
+          </Route>
+        </Routes>
+      </Suspense>
 
       {/* 配方抽屜：獨立的路由層 */}
-      <Routes>
-        <Route path="/recipe/:id" element={<RecipeRoute />} />
-      </Routes>
+      <Suspense fallback={null}>
+        <Routes>
+          <Route path="/recipe/:id" element={<RecipeRoute />} />
+        </Routes>
+      </Suspense>
 
       {/* 背景音面板：掛在最外層，換頁時不隨頁面卸載，音源因此不中斷 */}
       <BarMusicPlayer />

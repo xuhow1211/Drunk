@@ -216,31 +216,32 @@ function mapSubstitutions(rows: SupabaseSubstitutionRow[]): Substitution[] {
  * @returns 配方資料集與食材對照表（categories 由 categoryLabels 常數提供，故為空記錄）
  */
 export async function loadSupabaseData(client: SupabaseClient): Promise<LoadedData> {
-  const recipeRows = await fetchAll<SupabaseRecipeRow>((from, to) =>
-    client
-      .from('recipes')
-      .select('*,recipe_ingredients(ingredient_id,amount,unit,optional,position)')
-      .order('popularity', { ascending: false })
-      // 分頁需要全域穩定的排序：popularity 同值者多，補 id 作為唯一次要鍵，
-      // 否則跨頁可能漏列出現重複。
-      .order('id', { ascending: true })
-      .order('position', { referencedTable: 'recipe_ingredients', ascending: true })
-      .range(from, to),
-  );
-  const ingredientRows = await fetchAll<SupabaseIngredientRow>(
-    (from, to) =>
-      client.from('ingredients').select('*').order('id', { ascending: true }).range(from, to),
-  );
-  const substitutionRows = await fetchAll<SupabaseSubstitutionRow>(
-    // 分頁須有穩定排序，以 (from_id, to_id) 排序避免跨頁漏行列舉重複
-    (from, to) =>
+  const [recipeRows, ingredientRows, substitutionRows] = await Promise.all([
+    fetchAll<SupabaseRecipeRow>((from, to) =>
       client
-        .from('substitutions')
-        .select('*')
-        .order('from_id', { ascending: true })
-        .order('to_id', { ascending: true })
+        .from('recipes')
+        .select('*,recipe_ingredients(ingredient_id,amount,unit,optional,position)')
+        .order('popularity', { ascending: false })
+        // 分頁需要全域穩定的排序：popularity 同值者多，補 id 作為唯一次要鍵，
+        // 否則跨頁可能漏列出現重複。
+        .order('id', { ascending: true })
+        .order('position', { referencedTable: 'recipe_ingredients', ascending: true })
         .range(from, to),
-  );
+    ),
+    fetchAll<SupabaseIngredientRow>((from, to) =>
+      client.from('ingredients').select('*').order('id', { ascending: true }).range(from, to),
+    ),
+    fetchAll<SupabaseSubstitutionRow>(
+      // 分頁須有穩定排序，以 (from_id, to_id) 排序避免跨頁漏行列舉重複
+      (from, to) =>
+        client
+          .from('substitutions')
+          .select('*')
+          .order('from_id', { ascending: true })
+          .order('to_id', { ascending: true })
+          .range(from, to),
+    ),
+  ]);
 
   const dataset: CocktailDataset = {
     version: 'supabase',
