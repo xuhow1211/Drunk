@@ -60,7 +60,7 @@ function RouteFallback() {
  */
 function DataLoading() {
   return (
-    <div className="flex min-h-screen items-center justify-center px-6 text-center">
+    <div className="flex min-h-[60vh] items-center justify-center px-6 text-center">
       <p className="text-sm text-ink-muted">資料載入中，請稍候……</p>
     </div>
   );
@@ -73,7 +73,7 @@ function DataLoading() {
  */
 function DataError({ error }: { error: Error }) {
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center gap-3 px-6 text-center">
+    <div className="flex min-h-[60vh] flex-col items-center justify-center gap-3 px-6 text-center">
       <p className="font-display text-2xl font-black text-ink">資料載入失敗</p>
       <p className="text-sm text-ink-muted">{error.message}</p>
       <button
@@ -88,7 +88,7 @@ function DataError({ error }: { error: Error }) {
 }
 
 /**
- * 資料守門元件：資料就緒前不放行任何頁面，讓所有子元件掛載時資料都已備妥
+ * 資料守門元件：僅包住需要配方與食材資料的頁面，讓首頁、會員頁與遊戲頁可立即渲染
  * （材料選擇器等元件會在掛載時快取同步查詢結果，資料未就緒就掛載會拿到空內容）。
  *
  * @param children 就緒後要渲染的路由內容
@@ -105,11 +105,11 @@ function DataGate({ children }: { children: ReactNode }) {
  */
 function RecipeRoute() {
   const { id } = useParams();
-  const { recipes, byId } = useCocktails();
+  const { recipes, byId, loading, error } = useCocktails();
   const navigate = useNavigate();
   const location = useLocation();
 
-  const recipe = id ? (byId.get(id) ?? null) : null;
+  const recipe = !loading && !error && id ? (byId.get(id) ?? null) : null;
 
   const related = useMemo(() => {
     if (!recipe) return [];
@@ -185,11 +185,46 @@ function Shell() {
         <Routes location={background ?? location}>
           <Route element={<Layout />}>
             <Route path="/" element={<Home />} />
-            <Route path="/classic" element={<Classic />} />
-            <Route path="/popular" element={<Popular />} />
-            <Route path="/easy" element={<Easy />} />
-            <Route path="/match" element={<Match />} />
-            <Route path="/recipe/:id" element={<RecipeBackdrop />} />
+            <Route
+              path="/classic"
+              element={
+                <DataGate>
+                  <Classic />
+                </DataGate>
+              }
+            />
+            <Route
+              path="/popular"
+              element={
+                <DataGate>
+                  <Popular />
+                </DataGate>
+              }
+            />
+            <Route
+              path="/easy"
+              element={
+                <DataGate>
+                  <Easy />
+                </DataGate>
+              }
+            />
+            <Route
+              path="/match"
+              element={
+                <DataGate>
+                  <Match />
+                </DataGate>
+              }
+            />
+            <Route
+              path="/recipe/:id"
+              element={
+                <DataGate>
+                  <RecipeBackdrop />
+                </DataGate>
+              }
+            />
             <Route path="/auth" element={<Auth />} />
             <Route path="/games" element={<GamesHome />} />
             <Route path="/games/room/:roomId" element={<GameRoomPage />} />
@@ -233,9 +268,7 @@ export default function App() {
   return (
     <BrowserRouter>
       <ScrollToTop />
-      <DataGate>
-        <Shell />
-      </DataGate>
+      <Shell />
     </BrowserRouter>
   );
 }

@@ -1,0 +1,9 @@
+# Cloudflare Pages / Workers Assets / Netlify 快取標頭設定
+# Vite 輸出於 /assets/ 的檔案帶有內容雜湊，可永久快取；
+# /data/*.json 未帶雜湊，採短期快取 + stale-while-revalidate 兼顧載入速度與資料更新。
+
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/data/*.json
+  Cache-Control: public, max-age=3600, stale-while-revalidate=86400

@@ -21,7 +21,7 @@ import { Reveal } from '../components/Reveal';
  * 首頁。
  */
 export function Home() {
-  const { recipes, ingredients } = useCocktails();
+  const { recipes, ingredients, loading, error } = useCocktails();
 
   const counts = useMemo(() => {
     let classic = 0;
@@ -78,7 +78,22 @@ export function Home() {
           </Reveal>
 
           <Reveal delay={120}>
-            <TopCarousel recipes={topPicks} />
+            {error ? (
+              <div className="panel flex flex-col items-center justify-center gap-3 px-6 py-10 text-center">
+                <p className="text-sm text-ink-muted">精選調酒暫時無法載入：{error.message}</p>
+                <button
+                  type="button"
+                  onClick={() => window.location.reload()}
+                  className="rounded-full border border-neon-purple/60 bg-neon-purple/15 px-5 py-2 text-sm font-semibold text-ink transition hover:bg-neon-purple/25"
+                >
+                  重新載入
+                </button>
+              </div>
+            ) : loading ? (
+              <TopCarouselSkeleton />
+            ) : (
+              <TopCarousel recipes={topPicks} />
+            )}
           </Reveal>
         </div>
       </section>
@@ -86,9 +101,9 @@ export function Home() {
       {/* 數據帶 */}
       <section className="mt-10 px-4 sm:mt-16 sm:px-6 lg:px-10" aria-label="資料統計">
         <div className="mx-auto grid max-w-[1440px] grid-cols-1 gap-4 sm:grid-cols-3">
-          <StatCard label="總配方數" value={recipes.length} suffix=" 杯" />
-          <StatCard label="總食材數" value={ingredients.length} suffix=" 項" />
-          <StatCard label="涵蓋來源數" value={counts.sources} suffix=" 個" />
+          <StatCard label="總配方數" value={recipes.length} suffix=" 杯" loading={loading} />
+          <StatCard label="總食材數" value={ingredients.length} suffix=" 項" loading={loading} />
+          <StatCard label="涵蓋來源數" value={counts.sources} suffix=" 個" loading={loading} />
         </div>
       </section>
     </div>
@@ -359,12 +374,43 @@ function DrinkingGameSection() {
   );
 }
 
+/** 精選熱選載入時的骨架列（尺寸對齊真實卡片，避免資料就緒時版面跳動）。 */
+function TopCarouselSkeleton() {
+  return (
+    <div className="no-scrollbar flex gap-4 overflow-x-hidden pb-3" aria-busy="true" aria-label="精選熱選載入中">
+      {[0, 1, 2, 3].map((item) => (
+        <div
+          key={item}
+          className="panel w-[248px] shrink-0 overflow-hidden sm:w-[272px]"
+        >
+          <div className="aspect-[4/3] w-full animate-pulse bg-white/5" />
+          <div className="space-y-2.5 p-3 sm:p-4">
+            <div className="h-5 w-2/3 animate-pulse rounded bg-white/10" />
+            <div className="h-3 w-1/2 animate-pulse rounded bg-white/5" />
+            <div className="h-11 w-full animate-pulse rounded-full bg-white/5" />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 /** 數據帶的單一數字卡。 */
-function StatCard({ label, value, suffix }: { label: string; value: number; suffix: string }) {
+function StatCard({
+  label,
+  value,
+  suffix,
+  loading = false,
+}: {
+  label: string;
+  value: number;
+  suffix: string;
+  loading?: boolean;
+}) {
   return (
     <div className="panel flex flex-col items-center px-6 py-7 text-center">
       <p className="neon-text font-display text-4xl font-black tabular-nums sm:text-5xl">
-        <CountUp value={value} suffix={suffix} />
+        {loading ? '—' : <CountUp value={value} suffix={suffix} />}
       </p>
       <p className="mt-2 text-sm tracking-wide text-ink-muted">{label}</p>
     </div>
