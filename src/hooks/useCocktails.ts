@@ -6,7 +6,7 @@
  * 就緒後立即有完整內容。索引層的同步查詢（ingredients 模組）另由
  * 資料層在就緒時注入，本 hook 不負責索引。
  */
-import { useMemo, useSyncExternalStore } from 'react';
+import { useSyncExternalStore } from 'react';
 import { getDataState, subscribeDataState } from '../lib/dataStore';
 import type { Ingredient, Recipe } from '../lib/types';
 
@@ -20,8 +20,8 @@ export interface UseCocktailsResult {
   recipes: Recipe[];
   /** 全部食材（統一對照表）。資料尚未就緒時為空清單。 */
   ingredients: Ingredient[];
-  /** 依配方 id 建立的索引，供快速查找。 */
-  byId: Map<string, Recipe>;
+  /** 依配方 id 建立的索引，供快速查找（全站共用一份快取）。 */
+  byId: ReadonlyMap<string, Recipe>;
   /** 是否載入中。 */
   loading: boolean;
   /** 載入錯誤；成功前為 null。 */
@@ -29,7 +29,7 @@ export interface UseCocktailsResult {
 }
 
 /**
- * 取得配方與食材資料，並建立 id 索引。
+ * 取得配方與食材資料，並提供全站共用的 id 索引。
  *
  * 資料就緒前回傳空清單與 loading 狀態，呼叫端應據此顯示載入或錯誤畫面；
  * 資料就緒時 loading 轉為 false，所有回傳值同步有內容。
@@ -38,15 +38,11 @@ export function useCocktails(): UseCocktailsResult {
   const state = useSyncExternalStore(subscribeDataState, getDataState);
   const recipes = state.dataset?.recipes ?? EMPTY_RECIPES;
   const ingredients = state.catalog?.ingredients ?? EMPTY_INGREDIENTS;
-  const byId = useMemo(
-    () => new Map(recipes.map((recipe) => [recipe.id, recipe])),
-    [recipes],
-  );
 
   return {
     recipes,
     ingredients,
-    byId,
+    byId: state.byId,
     loading: state.loading,
     error: state.error,
   };

@@ -57,4 +57,51 @@ describe('loadStaticData', () => {
     );
     await expect(loadStaticData()).rejects.toThrow('配方資料');
   });
+
+  it('瘦身版 runtime JSON 省略可推導欄位時會自動還原完整 Recipe 形狀', async () => {
+    const slimDataset = {
+      version: '1.0',
+      generatedAt: 'T',
+      recipes: [
+        {
+          id: 'negroni',
+          nameEn: 'Negroni',
+          nameZh: '尼格羅尼',
+          aliases: [],
+          collections: ['classic', 'popular'],
+          category: 'aperitivo',
+          glass: 'rocks',
+          ice: 'stir',
+          difficulty: 1,
+          abv: '24%',
+          time: '2 分鐘',
+          ingredients: [
+            { id: 'gin', amount: 30, unit: 'ml', optional: false },
+            { id: 'campari', amount: 30, unit: 'ml', optional: false },
+          ],
+          steps: ['攪拌'],
+          garnish: ['orange-peel'],
+          tags: [],
+          flavor: [],
+          occasion: [],
+          popularity: 5,
+        },
+      ],
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => ({
+        ok: true,
+        status: 200,
+        json: async () => (url.endsWith('cocktails.json') ? slimDataset : catalog),
+      })),
+    );
+
+    const result = await loadStaticData();
+    const recipe = result.dataset.recipes[0];
+    expect(recipe?.collection).toBe('classic');
+    expect(recipe?.ingredientIds).toEqual(['gin', 'campari']);
+    expect(recipe?.garnishIds).toEqual(['orange-peel']);
+    expect(recipe?.sourceUrl).toBeNull();
+  });
 });

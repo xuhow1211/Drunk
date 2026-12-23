@@ -115,6 +115,7 @@ describe('startDataLoad', () => {
     const state = store.getDataState();
     expect(state.dataset?.recipes).toHaveLength(1);
     expect(state.dataset?.version).toBe('1.0'); // 未配置 Supabase 時走靜態 JSON
+    expect(state.byId.get('gin-fizz')?.nameZh).toBe('琴費士');
     expect(state.error).toBeNull();
     expect(updates).toEqual(['loading', 'ready']);
     // 同步索引已注入：getIngredient 立即查得到

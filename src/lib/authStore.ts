@@ -48,11 +48,17 @@ let authState: AuthState = {
   screen: null,
 };
 
-/** 已就緒的 Supabase 用戶端（startAuthLoad 內動態載入後快取）。 */
+/** 已就緒的 Supabase 用戶端（按需動態載入後快取）。 */
 let clientRef: SupabaseClient | null = null;
+
+/** 正在進行中的用戶端初始化 Promise（防止並行重複初始化）。 */
+let initPromise: Promise<SupabaseClient | null> | null = null;
 
 /** 是否已啟動過初始化（整個應用只應呼叫一次）。 */
 let started = false;
+
+/** 是否已掛上跨分頁登入同步監聽。 */
+let storageListenerAttached = false;
 
 /** Supabase 錯誤代碼與說明文字的對照表。 */
 const ERROR_TEXT: Record<string, string> = {
@@ -63,6 +69,60 @@ const ERROR_TEXT: Record<string, string> = {
   over_email_send_rate_limit: '寄信次數已達上限，請稍後再試。',
   weak_password: '密碼強度不足，請設定至少 6 個字元的密碼。',
 };
+
+/**
+ * 判斷是否已配置 Supabase 環境變數。
+ *
+ * 在動態匯入 ./supabase 之前先做同步檢查，未配置時完全不載入 supabase-js chunk。
+ */
+function isSupabaseConfigured(): boolean {
+  return Boolean(import.meta.env.VITE_SUPABASE_URL && import.meta.env.VITE_SUPABASE_ANON_KEY);
+}
+
+/**
+ * 判斷目前瀏覽器環境是否可能有既有登入狀態或 Auth 回跳（密碼重設／信箱確認）。
+ *
+ * - Supabase Auth 預設將 session 存於 localStorage 的 `sb-<ref>-auth-token`；
+ * - 密碼重設與信箱確認回跳會帶 `#access_token=`、`#type=recovery`、`?code=`、`?mode=reset-password` 等參數。
+ * 兩者皆無代表純未登入訪客：首屏可直接判定為 signedOut，完全省去下載 supabase-js。
+ */
+function hasStoredSessionOrAuthCallback(): boolean {
+  if (typeof window === 'undefined') return false;
+
+  try {
+    const { search = '', hash = '' } = window.location ?? {};
+    if (
+      /(?:^|[?&])(code|token_hash|mode=reset-password|type=recovery)\b/.test(search) ||
+      /(?:^|[#&])(access_token|refresh_token|type=recovery|error)=/.test(hash)
+    ) {
+      return true;
+    }
+  } catch {
+    // location 無法讀取時忽略，繼續檢查 storage
+  }
+
+  try {
+    const storage = window.localStorage;
+    if (!storage) return false;
+    const url = import.meta.env.VITE_SUPABASE_URL;
+    if (typeof url === 'string' && url) {
+      const ref = new URL(url).hostname.split('.')[0];
+      if (ref && storage.getItem(`sb-${ref}-auth-token`)) return true;
+    }
+    if (typeof storage.length === 'number' && typeof storage.key === 'function') {
+      for (let i = 0; i < storage.length; i += 1) {
+        const key = storage.key(i);
+        if (key && key.startsWith('sb-') && key.endsWith('-auth-token') && storage.getItem(key)) {
+          return true;
+        }
+      }
+    }
+  } catch {
+    // 隱私模式或禁用 localStorage 時無法有持久 session，視為未登入即可
+  }
+
+  return false;
+}
 
 /**
  * 把 supabase-js 的錯誤轉成面向使用者的繁中說明。
@@ -107,10 +167,11 @@ function setAuthState(next: AuthState): void {
   for (const listener of listeners) listener();
 }
 
-/** 取得已就緒的用戶端；未配置會員功能時拋出可顯示的錯誤。 */
-function requireClient(): SupabaseClient {
-  if (!clientRef) throw new Error('會員功能尚未啟用，請確認 Supabase 設定。');
-  return clientRef;
+/** 取得已就緒的用戶端（尚未載入時按需初始化）；未配置會員功能時拋出可顯示的錯誤。 */
+async function requireClient(): Promise<SupabaseClient> {
+  const client = await ensureAuthReady();
+  if (!client) throw new Error('會員功能尚未啟用，請確認 Supabase 設定。');
+  return client;
 }
 
 /**
@@ -217,20 +278,88 @@ function handleAuthEvent(event: string, session: Session | null): void {
   void loadDisplayName(user);
 }
 
+/** 掛上跨分頁 storage 監聽：若使用者在其他分頁登入，立即按需初始化本分頁的 Auth。 */
+function attachCrossTabAuthListener(): void {
+  if (storageListenerAttached) return;
+  if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
+  storageListenerAttached = true;
+  window.addEventListener('storage', (event) => {
+    if (!event.key || !event.key.startsWith('sb-') || !event.key.endsWith('-auth-token')) return;
+    if (event.newValue && !clientRef) {
+      void ensureAuthReady();
+    }
+  });
+}
+
+/**
+ * 確保 Supabase Auth 用戶端已載入並掛上事件監聽（冪等，可多次呼叫）。
+ *
+ * 供會員頁預熱、跨分頁登入同步、以及 signIn／signUp 等操作按需觸發；
+ * 未配置 Supabase 環境變數時立即回傳 null。
+ */
+export function ensureAuthReady(): Promise<SupabaseClient | null> {
+  if (clientRef) return Promise.resolve(clientRef);
+  if (initPromise) return initPromise;
+  initPromise = initializeAuth().finally(() => {
+    initPromise = null;
+  });
+  return initPromise;
+}
+
 /**
  * 啟動登入狀態初始化（整個應用只應呼叫一次；重複呼叫以第一次為準）。
  *
- * Supabase 未配置（環境變數缺一即同）時直接標記為未登入與
- * 會員功能未啟用，介面隱藏入口；supabase-js 以動態匯入載入。
+ * - Supabase 未配置：同步標記為未登入與會員功能未啟用，不載入 supabase-js。
+ * - 已配置但本地無 session token 且網址無 Auth 回跳參數（純未登入訪客）：
+ *   同步標記為未登入且會員功能可用，略過首屏載入 supabase-js，
+ *   待使用者開啟會員頁或執行登入／註冊時才按需載入。
+ * - 有本地 session token 或 Auth 回跳參數：立即動態匯入 supabase-js 恢復登入態。
  */
 export function startAuthLoad(): void {
   if (started) return;
   started = true;
-  void initializeAuth();
+
+  if (!isSupabaseConfigured()) {
+    clientRef = null;
+    setAuthState({
+      status: 'signedOut',
+      user: null,
+      displayName: null,
+      available: false,
+      screen: null,
+    });
+    return;
+  }
+
+  attachCrossTabAuthListener();
+
+  if (!hasStoredSessionOrAuthCallback()) {
+    setAuthState({
+      status: 'signedOut',
+      user: null,
+      displayName: null,
+      available: true,
+      screen: null,
+    });
+    return;
+  }
+
+  void ensureAuthReady();
 }
 
-/** 初始化的實作：建立用戶端、掛上事件監聽。 */
-async function initializeAuth(): Promise<void> {
+/** 初始化的實作：建立用戶端、掛上事件監聽並恢復既有會話。 */
+async function initializeAuth(): Promise<SupabaseClient | null> {
+  if (!isSupabaseConfigured()) {
+    clientRef = null;
+    setAuthState({
+      status: 'signedOut',
+      user: null,
+      displayName: null,
+      available: false,
+      screen: null,
+    });
+    return null;
+  }
   const { getSupabaseClient } = await import('./supabase');
   const client = getSupabaseClient();
   if (!client) {
@@ -242,7 +371,7 @@ async function initializeAuth(): Promise<void> {
       available: false,
       screen: null,
     });
-    return;
+    return null;
   }
   clientRef = client;
   client.auth.onAuthStateChange((event, session) => handleAuthEvent(event, session));
@@ -255,9 +384,10 @@ async function initializeAuth(): Promise<void> {
       available: true,
       screen: null,
     });
-    return;
+    return client;
   }
   handleAuthEvent('SIGNED_IN', data.session);
+  return client;
 }
 
 /**
@@ -276,7 +406,7 @@ export async function signUp(
   password: string,
   displayName: string,
 ): Promise<SignUpResult> {
-  const client = requireClient();
+  const client = await requireClient();
   const { data, error } = await client.auth.signUp({
     email,
     password,
@@ -288,14 +418,14 @@ export async function signUp(
 
 /** 會員登入：以 Email 與密碼換取 session，事件系統會接手更新狀態。 */
 export async function signIn(email: string, password: string): Promise<void> {
-  const client = requireClient();
+  const client = await requireClient();
   const { error } = await client.auth.signInWithPassword({ email, password });
   if (error) throw new Error(describeAuthError(error));
 }
 
 /** 登出目前的裝置；事件系統會接手清空狀態。 */
 export async function signOut(): Promise<void> {
-  const client = requireClient();
+  const client = await requireClient();
   await client.auth.signOut();
 }
 
@@ -308,7 +438,7 @@ export async function signOut(): Promise<void> {
  * @param email 註冊時使用的信箱
  */
 export async function requestPasswordReset(email: string): Promise<void> {
-  const client = requireClient();
+  const client = await requireClient();
   const { error } = await client.auth.resetPasswordForEmail(email, {
     redirectTo: `${window.location.origin}/auth?mode=reset-password`,
   });
@@ -321,7 +451,7 @@ export async function requestPasswordReset(email: string): Promise<void> {
  * @param newPassword 使用者輸入的新密碼
  */
 export async function updatePassword(newPassword: string): Promise<void> {
-  const client = requireClient();
+  const client = await requireClient();
   const { error } = await client.auth.updateUser({ password: newPassword });
   if (error) throw new Error(describeAuthError(error));
 }

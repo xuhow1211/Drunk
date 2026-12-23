@@ -5,7 +5,7 @@
  * public/data/*.json，由 CDN 快取；JS bundle 不再內嵌資料內容。
  * runtime 以 fetch 取得兩份檔案後，交由 dataStore 注入各模組索引。
  */
-import type { CocktailDataset, IngredientCatalog } from './types';
+import type { CocktailDataset, Collection, IngredientCatalog, Recipe } from './types';
 
 /** 單次載入的結果：配方資料集與食材對照表。 */
 export interface LoadedData {
@@ -18,6 +18,34 @@ export interface LoadedData {
 /** 最基本的資料形狀檢查；形狀不符代表建置產物損壞，應走錯誤路徑。 */
 function isPlainObject(value: unknown): boolean {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * 補齊 runtime 瘦身版靜態 JSON 省略的可推導欄位。
+ *
+ * public/data/cocktails.json 為了縮減下載體積省略了 ingredientIds、garnishIds、
+ * collection 與未顯示的 sourceUrl；若來源已帶有這些欄位（例如測試 stub）則沿用原值。
+ */
+function hydrateRecipe(raw: Partial<Recipe> & Pick<Recipe, 'ingredients' | 'garnish'>): Recipe {
+  const collections: Collection[] =
+    Array.isArray(raw.collections) && raw.collections.length > 0
+      ? raw.collections
+      : raw.collection
+        ? [raw.collection]
+        : ['classic'];
+  const ingredients = Array.isArray(raw.ingredients) ? raw.ingredients : [];
+  const garnish = Array.isArray(raw.garnish) ? raw.garnish : [];
+
+  return {
+    ...(raw as Recipe),
+    collection: raw.collection ?? collections[0] ?? 'classic',
+    collections,
+    sourceUrl: raw.sourceUrl ?? null,
+    ingredientIds: Array.isArray(raw.ingredientIds)
+      ? raw.ingredientIds
+      : ingredients.map((item) => item.id),
+    garnishIds: Array.isArray(raw.garnishIds) ? raw.garnishIds : garnish,
+  };
 }
 
 /**
@@ -58,5 +86,11 @@ export async function loadStaticData(): Promise<LoadedData> {
     throw new Error('食材對照表的格式不正確');
   }
 
-  return { dataset: dataset as CocktailDataset, catalog: catalog as IngredientCatalog };
+  const rawDataset = dataset as CocktailDataset;
+  const hydratedDataset: CocktailDataset = {
+    ...rawDataset,
+    recipes: rawDataset.recipes.map((recipe) => hydrateRecipe(recipe)),
+  };
+
+  return { dataset: hydratedDataset, catalog: catalog as IngredientCatalog };
 }

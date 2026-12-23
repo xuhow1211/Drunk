@@ -246,17 +246,46 @@ function readJsonIfExists(filePath) {
 }
 
 /**
+ * 移除 runtime 靜態 JSON 中可由前端推導或畫面不顯示的冗餘欄位，縮減下載與解析體積。
+ *
+ * - ingredientIds／garnishIds／collection 由 dataLoader 載入後依 ingredients／garnish／collections 推導；
+ * - sourceUrl／photoSource 依既有需求不於介面顯示，僅保留於 src/data 供建置腳本與測試使用。
+ *
+ * @param {object} dataset 完整配方資料集
+ */
+const OMITTED_RUNTIME_FIELDS = new Set([
+  'ingredientIds',
+  'garnishIds',
+  'collection',
+  'sourceUrl',
+  'photoSource',
+]);
+
+function slimRuntimeDataset(dataset) {
+  return {
+    version: dataset.version,
+    generatedAt: dataset.generatedAt,
+    recipes: dataset.recipes.map((recipe) =>
+      Object.fromEntries(
+        Object.entries(recipe).filter(([key]) => !OMITTED_RUNTIME_FIELDS.has(key)),
+      ),
+    ),
+  };
+}
+
+/**
  * 將同一份資料寫入 src/data 與 public/data 兩處。
  *
- * src/data 維持縮排格式供單元測試 import 與 git diff 檢視（data:check）；
- * public/data 輸出 minify 格式以縮減 runtime 下載體積。
+ * src/data 維持縮排完整格式供單元測試 import 與 git diff 檢視（data:check）；
+ * public/data 輸出 minify（並可選擇瘦身）格式以縮減 runtime 下載體積。
  *
  * @param {string} fileName 檔名
- * @param {object} payload JSON 物件
+ * @param {object} payload 寫入 src/data 的完整 JSON 物件
+ * @param {object} [runtimePayload=payload] 寫入 public/data 的 runtime JSON 物件
  */
-function writeOut(fileName, payload) {
+function writeOut(fileName, payload, runtimePayload = payload) {
   fs.writeFileSync(path.join(OUT_DIR, fileName), JSON.stringify(payload, null, 2) + '\n', 'utf8');
-  fs.writeFileSync(path.join(PUBLIC_DATA_DIR, fileName), JSON.stringify(payload) + '\n', 'utf8');
+  fs.writeFileSync(path.join(PUBLIC_DATA_DIR, fileName), JSON.stringify(runtimePayload) + '\n', 'utf8');
 }
 
 /**
@@ -845,7 +874,7 @@ function main() {
   };
 
   writeOut('ingredients.json', catalog);
-  writeOut('cocktails.json', dataset);
+  writeOut('cocktails.json', dataset, slimRuntimeDataset(dataset));
 
   // 6. 統計
   const popularCount = stats.collectionCounts.popular ?? 0;

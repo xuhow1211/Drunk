@@ -8,11 +8,12 @@
  *   /auth?mode=reset-password  密碼重設連結的落點（點信中連結後由本頁設定新密碼）
  * Supabase 未配置時整頁顯示會員功能未啟用的說明。
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   clearRecoveryScreen,
+  ensureAuthReady,
   requestPasswordReset,
   signIn,
   signUp,
@@ -365,6 +366,13 @@ export function Auth() {
   const [searchParams] = useSearchParams();
   const { available, status } = useAuth();
   const mode = readMode(searchParams.get('mode'));
+
+  // 進入會員頁才按需載入 supabase-js，使用者輸入表單期間即完成預熱
+  useEffect(() => {
+    if (available) {
+      void ensureAuthReady();
+    }
+  }, [available]);
 
   if (!available) {
     return (

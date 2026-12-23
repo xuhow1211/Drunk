@@ -140,8 +140,8 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-describe('資料來源順序（Supabase 為主、靜態 JSON 為輔）', () => {
-  it('Supabase 可用時以 Supabase 資料就緒，不請求靜態 JSON', async () => {
+describe('資料來源順序（靜態 CDN JSON 優先、失敗時降級 Supabase）', () => {
+  it('靜態 JSON 可用時直接以靜態資料就緒，即使已配置 Supabase 也不建立用戶端', async () => {
     createClientMock.mockReturnValue(fakeSupabaseClient('ok'));
     vi.stubEnv('VITE_SUPABASE_URL', 'https://example.supabase.co');
     vi.stubEnv('VITE_SUPABASE_ANON_KEY', 'anon-key-for-test');
@@ -155,17 +155,17 @@ describe('資料來源順序（Supabase 為主、靜態 JSON 為輔）', () => {
 
     const state = store.getDataState();
     expect(state.error).toBeNull();
-    expect(state.dataset?.version).toBe('supabase');
-    expect(vi.mocked(fetch)).not.toHaveBeenCalled();
-    // Supabase 對應後的資料已注入同步索引
+    expect(state.dataset?.version).toBe('1.0');
+    expect(state.byId.get('gin-fizz')?.nameZh).toBe('琴費士');
+    expect(createClientMock).not.toHaveBeenCalled();
     expect(store.getIngredient('gin')?.zh).toBe('琴酒（金酒）');
   });
 
-  it('Supabase 讀取失敗時退回靜態 JSON，應用照常就緒', async () => {
-    createClientMock.mockReturnValue(fakeSupabaseClient('fail'));
+  it('靜態 JSON 失敗且已配置 Supabase 時降級改讀 Supabase，應用照常就緒', async () => {
+    createClientMock.mockReturnValue(fakeSupabaseClient('ok'));
     vi.stubEnv('VITE_SUPABASE_URL', 'https://example.supabase.co');
     vi.stubEnv('VITE_SUPABASE_ANON_KEY', 'anon-key-for-test');
-    stubStaticFetch(true);
+    stubStaticFetch(false);
     const store = await importFreshStore();
 
     store.startDataLoad();
@@ -175,11 +175,13 @@ describe('資料來源順序（Supabase 為主、靜態 JSON 為輔）', () => {
 
     const state = store.getDataState();
     expect(state.error).toBeNull();
-    expect(state.dataset?.version).toBe('1.0');
+    expect(state.dataset?.version).toBe('supabase');
     expect(state.dataset?.recipes).toHaveLength(1);
+    expect(state.byId.get('gin-fizz')?.nameZh).toBe('琴費士');
+    expect(store.getIngredient('gin')?.zh).toBe('琴酒（金酒）');
   });
 
-  it('Supabase 與靜態 JSON 皆失敗時進入 error 狀態', async () => {
+  it('靜態 JSON 與 Supabase 皆失敗時進入 error 狀態', async () => {
     createClientMock.mockReturnValue(fakeSupabaseClient('fail'));
     vi.stubEnv('VITE_SUPABASE_URL', 'https://example.supabase.co');
     vi.stubEnv('VITE_SUPABASE_ANON_KEY', 'anon-key-for-test');

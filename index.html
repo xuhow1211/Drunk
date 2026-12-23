@@ -9,7 +9,10 @@
       content="join 這麼喝：勾選你手邊已有的基酒、飲料與糖漿，即時算出只差最少材料的調酒推薦。"
     />
     <title>join 這麼喝</title>
-    <!-- 預先建立與 Supabase（配方 API／示意照片 Storage）的連線，縮短首張圖片與查詢的 TLS 交握時間 -->
+    <!-- 預載靜態配方與食材 JSON：HTML 解析當下即與 JS bundle 平行下載，消除瀑布流 -->
+    <link rel="preload" href="/data/cocktails.json" as="fetch" crossorigin />
+    <link rel="preload" href="/data/ingredients.json" as="fetch" crossorigin />
+    <!-- 預先建立與 Supabase（示意照片 Storage 與會員／遊戲服務）的連線，縮短首張圖片 TLS 交握時間 -->
     <link rel="dns-prefetch" href="https://lqxpimdzkomeiimglugu.supabase.co" />
     <link rel="preconnect" href="https://lqxpimdzkomeiimglugu.supabase.co" crossorigin />
     <!-- 內嵌 SVG 圖示，避免額外請求外部檔案 -->

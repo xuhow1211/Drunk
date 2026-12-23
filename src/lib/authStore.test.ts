@@ -93,7 +93,7 @@ function fakeClient(options: {
   return client;
 }
 
-/** 重新載入 authStore 模組（模組層級狀態須重置才互不干擾）。 */
+/** 重新載入 authStore 模組並確保用戶端已就緒（模組層級狀態須重置才互不干擾）。 */
 async function loadAuthStore(): Promise<{
   module: AuthModule;
   emit: (event: string, session: unknown) => void;
@@ -102,11 +102,8 @@ async function loadAuthStore(): Promise<{
   vi.stubEnv('VITE_SUPABASE_URL', 'https://example.supabase.co');
   vi.stubEnv('VITE_SUPABASE_ANON_KEY', 'anon-key-for-test');
   const module = await import('./authStore');
-  void module.startAuthLoad();
-  // 動態 import('./supabase') 是非同步的，等到初始化落定（離開 initializing）再繼續
-  await vi.waitFor(() => {
-    if (module.getAuthState().status === 'initializing') throw new Error('尚未完成初始化');
-  });
+  module.startAuthLoad();
+  await module.ensureAuthReady();
   const client = createClientMock.mock.results.at(0)?.value as unknown as {
     emit: (event: string, session: unknown) => void;
   };
@@ -384,5 +381,68 @@ describe('useAuth', () => {
     });
     unsubscribe();
     expect(snapshots.length).toBeGreaterThan(0);
+  });
+});
+
+describe('按需延遲載入 supabase-js', () => {
+  it('未登入訪客（無本地 token、無回跳參數）啟動時同步標記為 signedOut 且不建立用戶端', async () => {
+    vi.resetModules();
+    vi.stubEnv('VITE_SUPABASE_URL', 'https://example.supabase.co');
+    vi.stubEnv('VITE_SUPABASE_ANON_KEY', 'anon-key-for-test');
+    vi.stubGlobal('window', {
+      location: { search: '', hash: '', origin: 'https://test.example' },
+      localStorage: { length: 0, getItem: () => null, key: () => null },
+      addEventListener: vi.fn(),
+    });
+    const module = await import('./authStore');
+
+    module.startAuthLoad();
+
+    expect(module.getAuthState()).toMatchObject({ status: 'signedOut', available: true });
+    expect(createClientMock).not.toHaveBeenCalled();
+
+    // 之後使用者執行登入才按需建立用戶端
+    await module.signIn('a@example.com', 'longenough1');
+    expect(createClientMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('localStorage 已有 Supabase session token 時，啟動期即初始化用戶端', async () => {
+    vi.resetModules();
+    vi.stubEnv('VITE_SUPABASE_URL', 'https://example.supabase.co');
+    vi.stubEnv('VITE_SUPABASE_ANON_KEY', 'anon-key-for-test');
+    vi.stubGlobal('window', {
+      location: { search: '', hash: '', origin: 'https://test.example' },
+      localStorage: {
+        length: 1,
+        getItem: (key: string) => (key === 'sb-example-auth-token' ? '{"access_token":"t"}' : null),
+        key: (index: number) => (index === 0 ? 'sb-example-auth-token' : null),
+      },
+      addEventListener: vi.fn(),
+    });
+    const module = await import('./authStore');
+
+    module.startAuthLoad();
+
+    await vi.waitFor(() => {
+      expect(createClientMock).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('網址帶有密碼重設或 token 回跳參數時，啟動期即初始化用戶端', async () => {
+    vi.resetModules();
+    vi.stubEnv('VITE_SUPABASE_URL', 'https://example.supabase.co');
+    vi.stubEnv('VITE_SUPABASE_ANON_KEY', 'anon-key-for-test');
+    vi.stubGlobal('window', {
+      location: { search: '?mode=reset-password', hash: '#type=recovery', origin: 'https://test.example' },
+      localStorage: { length: 0, getItem: () => null, key: () => null },
+      addEventListener: vi.fn(),
+    });
+    const module = await import('./authStore');
+
+    module.startAuthLoad();
+
+    await vi.waitFor(() => {
+      expect(createClientMock).toHaveBeenCalledTimes(1);
+    });
   });
 });
