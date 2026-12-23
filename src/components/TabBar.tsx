@@ -10,6 +10,7 @@
  * 火焰（熱門）、放大鏡（找出手邊能調的酒）。
  */
 import { NavLink } from 'react-router-dom';
+import { prefetchRoute } from '../lib/routePrefetch';
 import { FlameIcon, GlassIcon, SearchIcon, StarIcon } from './Icons';
 import type { SVGProps } from 'react';
 import type { ComponentType } from 'react';
@@ -52,6 +53,8 @@ export function TabBar() {
               <NavLink
                 to={tab.to}
                 end={tab.end}
+                onTouchStart={() => prefetchRoute(tab.to)}
+                onFocus={() => prefetchRoute(tab.to)}
                 className={({ isActive }) =>
                   [
                     'flex min-h-14 flex-col items-center justify-center gap-1 px-1 pt-2 text-[10px] font-medium transition-colors duration-200',

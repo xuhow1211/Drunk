@@ -172,7 +172,7 @@
   animation: dice-reveal 0.32s ease-out both;
 }
 
-/* 全域底色與文字配色 */
+/* 全域底色與文字配色（深色漸層由 Layout 的 fixed 背景層承載，避免 body 的 background-attachment: fixed 阻礙行動端捲動加速） */
 body {
   margin: 0;
   background-color: var(--color-night-900);
@@ -180,8 +180,6 @@ body {
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
-  background-image: linear-gradient(180deg, #08070d 0%, #12101c 45%, #08070d 100%);
-  background-attachment: fixed;
   min-height: 100vh;
 }
 
@@ -221,14 +219,28 @@ body {
 /**
  * 玻璃擬態面板：半透明底 + 1px 漸層邊框。
  * 漸層邊框以 ::before 的遮罩技巧實作，避免額外 DOM。
+ * 手機（<768px）改以高對比半透明漸層底色取代 backdrop-filter，
+ * 避免數十張卡片在流動背景光暈上同時觸發逐幀模糊合成造成掉幀。
  */
 .panel {
   position: relative;
   isolation: isolate;
-  background: linear-gradient(160deg, rgba(39, 34, 56, 0.72), rgba(18, 16, 28, 0.78));
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  background: linear-gradient(160deg, rgba(39, 34, 56, 0.86), rgba(18, 16, 28, 0.92));
   border-radius: 18px;
+}
+
+@media (min-width: 768px) {
+  .panel {
+    background: linear-gradient(160deg, rgba(39, 34, 56, 0.72), rgba(18, 16, 28, 0.78));
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+  }
+}
+
+/* 長列表卡片的視窗外跳過排版與繪製（保留近似高度以維持捲軸穩定） */
+.recipe-card-item {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 340px;
 }
 
 .panel::before {

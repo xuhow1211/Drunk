@@ -247,3 +247,20 @@ export function useOwnedIngredients(): OwnedIngredientsState {
     clear: clearOwned,
   };
 }
+
+/**
+ * 精準訂閱「指定的一組材料是否全部已在手邊」（僅回傳布林值）。
+ *
+ * 配方列表同時存在數十張卡片的「加入我的手邊」按鈕；
+ * 若每張卡都訂閱整份 Set，勾選任一材料就會導致整頁所有卡片重繪。
+ * 改以原始布林值作為快照後，只有狀態真正翻轉的按鈕才會重繪。
+ *
+ * @param ids 要檢查的必要材料 id 清單
+ */
+export function useAllOwned(ids: readonly string[]): boolean {
+  return useSyncExternalStore(
+    subscribe,
+    () => ids.length > 0 && ids.every((id) => currentOwned.has(id)),
+    () => false,
+  );
+}

@@ -5,6 +5,7 @@
  * 說明只留一句話特色。「我手邊有什麼」為主要入口，桌機上以放大與光暈強調。
  */
 import { Link } from 'react-router-dom';
+import { prefetchRoute } from '../lib/routePrefetch';
 import { ArrowRightIcon } from './Icons';
 import {
   ClassicCocktailIllustration,
@@ -84,6 +85,9 @@ function EntryCard({ entry, count, delay }: EntryCardProps) {
   return (
     <Link
       to={entry.to}
+      onMouseEnter={() => prefetchRoute(entry.to)}
+      onFocus={() => prefetchRoute(entry.to)}
+      onTouchStart={() => prefetchRoute(entry.to)}
       style={{ animationDelay: `${delay}ms` }}
       className={[
         'group panel panel-hover animate-rise relative flex flex-col overflow-hidden p-4 no-underline sm:p-6',

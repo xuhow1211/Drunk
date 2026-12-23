@@ -10,8 +10,8 @@
  *   - 只加入部分材料時，按鈕顯示「加入我的手邊」，點擊補齊缺的那些（既有勾選保留）。
  *   - 點擊後短暫播放一次霓虹脈動，讓使用者確實看到動作生效。
  */
-import { useEffect, useRef, useState } from 'react';
-import { useOwnedIngredients } from '../hooks/useOwnedIngredients';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { addManyOwned, removeManyOwned, useAllOwned } from '../hooks/useOwnedIngredients';
 
 /** 脈動動畫的長度（毫秒）。 */
 const PULSE_DURATION = 620;
@@ -29,22 +29,23 @@ export interface AddToOwnedButtonProps {
  *
  * @param props 元件參數
  */
-export function AddToOwnedButton({ materialIds, className = '' }: AddToOwnedButtonProps) {
-  const { isOwned, addMany, removeMany } = useOwnedIngredients();
+export const AddToOwnedButton = memo(function AddToOwnedButton({
+  materialIds,
+  className = '',
+}: AddToOwnedButtonProps) {
+  const uniqueIds = useMemo(() => [...new Set(materialIds)], [materialIds]);
+  const allOwned = useAllOwned(uniqueIds);
   const [pulsing, setPulsing] = useState(false);
   const timerRef = useRef(0);
 
   // 元件卸載時清除計時器，避免對已卸載的元件設定狀態
   useEffect(() => () => window.clearTimeout(timerRef.current), []);
 
-  const uniqueIds = [...new Set(materialIds)];
-  const allOwned = uniqueIds.length > 0 && uniqueIds.every((id) => isOwned(id));
-
   const handleClick = () => {
     if (allOwned) {
-      removeMany(uniqueIds);
+      removeManyOwned(uniqueIds);
     } else {
-      addMany(uniqueIds);
+      addManyOwned(uniqueIds);
     }
 
     // 重新播放脈動動畫：先取消計時器再重新計時，讓連續點擊也有回饋
@@ -81,4 +82,4 @@ export function AddToOwnedButton({ materialIds, className = '' }: AddToOwnedButt
       {allOwned ? '已加入我的材料' : '＋ 加入我的手邊'}
     </button>
   );
-}
+});

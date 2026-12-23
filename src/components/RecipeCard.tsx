@@ -5,12 +5,14 @@
  * 無照片者以漸層色票代替（依調酒類型給不同色相），
  * 顯示中英文名、難度與風味標籤，並提供「一鍵加入我的手邊」按鈕。
  */
+import { memo, useMemo } from 'react';
 import { getRequiredIngredientIds } from '../lib/matching';
 import {
   FLAVOR_LABELS,
   RECIPE_CATEGORY_LABELS,
   categoryGradient,
 } from '../lib/format';
+import { prefetchRecipeDrawer } from '../lib/routePrefetch';
 import { useRecipeNav } from '../hooks/useRecipeNav';
 import { DifficultyDots, PopularityMark, TagChip } from './Badges';
 import { AddToOwnedButton } from './AddToOwnedButton';
@@ -23,6 +25,8 @@ export interface RecipeCardProps {
   recipe: Recipe;
   /** 進場動畫的延遲（毫秒）。 */
   delay?: number;
+  /** 是否為首屏可見卡片（true 時停用 lazy，避免延後 LCP 圖片載入）。 */
+  eager?: boolean;
 }
 
 /**
@@ -34,23 +38,30 @@ export interface RecipeCardProps {
  *
  * @param props 元件參數
  */
-export function RecipeCard({ recipe, delay = 0 }: RecipeCardProps) {
+export const RecipeCard = memo(function RecipeCard({
+  recipe,
+  delay = 0,
+  eager = false,
+}: RecipeCardProps) {
   const openRecipe = useRecipeNav();
   const categoryLabel = RECIPE_CATEGORY_LABELS[recipe.category];
+  const requiredIds = useMemo(() => getRequiredIngredientIds(recipe), [recipe]);
 
   return (
     <article
-      className="panel panel-hover group animate-rise block w-full overflow-hidden text-left"
+      className="recipe-card-item panel panel-hover group animate-rise block w-full overflow-hidden text-left"
       style={{ animationDelay: `${delay}ms` }}
     >
       <button
         type="button"
         onClick={() => openRecipe(recipe)}
+        onMouseEnter={prefetchRecipeDrawer}
+        onFocus={prefetchRecipeDrawer}
         data-recipe-id={recipe.id}
         className="block w-full cursor-pointer text-left"
       >
         {recipe.photoUrl ? (
-          /* 有實照：4:3 照片為卡片視覺，懶載入降低列表的流量壓力；
+          /* 有實照：4:3 照片為卡片視覺，非首屏採懶載入降低流量壓力；
              容器先鋪低對比 placeholder 底（微光漸層），img 載入後蓋過；
              左下角疊放分類小徽章，讓照片卡與色塊卡的資訊一致 */
           <div className="relative overflow-hidden bg-night-800 bg-[linear-gradient(105deg,rgba(255,255,255,0.04)_30%,rgba(255,255,255,0.1)_50%,rgba(255,255,255,0.04)_70%)]">
@@ -59,7 +70,8 @@ export function RecipeCard({ recipe, delay = 0 }: RecipeCardProps) {
               alt={`${recipe.nameZh} 示意照片`}
               width={400}
               height={300}
-              loading="lazy"
+              loading={eager ? 'eager' : 'lazy'}
+              fetchPriority={eager ? 'high' : undefined}
               decoding="async"
               className="aspect-[4/3] w-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
             />
@@ -124,11 +136,8 @@ export function RecipeCard({ recipe, delay = 0 }: RecipeCardProps) {
       </button>
 
       <div className="px-3 pb-3 sm:px-4 sm:pb-4">
-        <AddToOwnedButton
-          className="min-h-[44px] w-full justify-center"
-          materialIds={getRequiredIngredientIds(recipe)}
-        />
+        <AddToOwnedButton className="min-h-[44px] w-full justify-center" materialIds={requiredIds} />
       </div>
     </article>
   );
-}
+});

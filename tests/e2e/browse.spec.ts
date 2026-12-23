@@ -156,18 +156,36 @@ test.describe('瀏覽模式', () => {
     await page.goto('/popular');
     await expect(recipeCards(page).first()).toBeVisible();
 
+    const filterBar = page.getByRole('region', { name: '篩選與排序' });
+    const countLabel = filterBar.getByText(/^\d+ 杯$/);
+    await expect(countLabel).toBeVisible();
+    const beforeText = (await countLabel.textContent()) ?? '';
+    const before = Number.parseInt(beforeText, 10);
+    expect(before).toBeGreaterThan(0);
+
     const themeBar = page.getByLabel('主題');
     // 行動版主題列為橫向捲動，先確保目標 chip 進入可點擊範圍
     const classicChip = themeBar.getByRole('button', { name: '經典款' });
     await classicChip.scrollIntoViewIfNeeded();
-    const before = await recipeCards(page).count();
-    expect(before).toBeGreaterThan(0);
 
     await classicChip.click();
 
-    const after = await recipeCards(page).count();
+    await expect(countLabel).not.toHaveText(beforeText);
+    const after = Number.parseInt((await countLabel.textContent()) ?? '', 10);
     expect(after).toBeGreaterThan(0);
     expect(after).toBeLessThan(before);
+    expect(await recipeCards(page).count()).toBeGreaterThan(0);
+  });
+
+  test('長列表採分批渲染：首屏先顯示 24 張，點「顯示更多」載入下一批', async ({ page }) => {
+    await page.goto('/classic');
+    await expect(recipeCards(page)).toHaveCount(24);
+
+    const loadMore = page.getByTestId('recipe-grid-load-more');
+    await expect(loadMore).toBeVisible();
+    await loadMore.click();
+
+    await expect(recipeCards(page)).toHaveCount(48);
   });
 
   test('有實照的配方卡顯示照片（Storage 請求由攔截滿足）', async ({ page }) => {

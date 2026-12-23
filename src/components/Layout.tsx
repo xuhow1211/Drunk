@@ -18,11 +18,14 @@ import { TabBar } from './TabBar';
 export function Layout() {
   return (
     <div className="relative min-h-screen">
-      {/* 背景裝飾層：流動光暈 + 網格 + 噪點 */}
-      <div className="pointer-events-none fixed inset-0 -z-10 overflow-hidden" aria-hidden="true">
-        <div className="absolute -left-[12%] -top-[18%] h-[46rem] w-[46rem] animate-aurora-a rounded-full bg-[radial-gradient(circle_at_center,rgba(168,85,247,0.32),transparent_62%)] blur-2xl" />
-        <div className="absolute -right-[14%] top-[6%] h-[38rem] w-[38rem] animate-aurora-b rounded-full bg-[radial-gradient(circle_at_center,rgba(34,211,238,0.24),transparent_62%)] blur-2xl" />
-        <div className="absolute bottom-[-16%] left-[22%] h-[40rem] w-[40rem] animate-aurora-c rounded-full bg-[radial-gradient(circle_at_center,rgba(251,113,133,0.22),transparent_62%)] blur-2xl" />
+      {/* 背景裝飾層：深色漸層底 + 純 radial-gradient 流動光暈（免 blur-2xl 離屏渲染）+ 網格 + 噪點 */}
+      <div
+        className="pointer-events-none fixed inset-0 -z-10 overflow-hidden bg-[linear-gradient(180deg,#08070d_0%,#12101c_45%,#08070d_100%)]"
+        aria-hidden="true"
+      >
+        <div className="absolute -left-[12%] -top-[18%] h-[46rem] w-[46rem] animate-aurora-a rounded-full bg-[radial-gradient(circle_at_center,rgba(168,85,247,0.28)_0%,rgba(168,85,247,0.1)_38%,transparent_70%)]" />
+        <div className="absolute -right-[14%] top-[6%] h-[38rem] w-[38rem] animate-aurora-b rounded-full bg-[radial-gradient(circle_at_center,rgba(34,211,238,0.2)_0%,rgba(34,211,238,0.07)_38%,transparent_70%)]" />
+        <div className="absolute bottom-[-16%] left-[22%] h-[40rem] w-[40rem] animate-aurora-c rounded-full bg-[radial-gradient(circle_at_center,rgba(251,113,133,0.18)_0%,rgba(251,113,133,0.06)_38%,transparent_70%)]" />
         <div className="grid-texture absolute inset-0" />
         <div className="noise-texture absolute inset-0" />
       </div>

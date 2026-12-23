@@ -10,6 +10,7 @@ import type { PointerEvent as ReactPointerEvent, RefObject } from 'react';
 import { Link } from 'react-router-dom';
 import { useCocktails } from '../hooks/useCocktails';
 import { getRecipeCollections } from '../lib/filters';
+import { prefetchRoute } from '../lib/routePrefetch';
 import { CountUp } from '../components/CountUp';
 import { DiceIcon, PuzzleIcon } from '../components/Icons';
 import { EntryCards } from '../components/EntryCards';
@@ -57,6 +58,9 @@ export function Home() {
         {/* 44px 觸控目標＋14px 字級：手機上這顆連結是主要入口之一 */}
         <Link
           to="/easy"
+          onMouseEnter={() => prefetchRoute('/easy')}
+          onFocus={() => prefetchRoute('/easy')}
+          onTouchStart={() => prefetchRoute('/easy')}
           className="inline-flex min-h-[44px] items-center rounded-full border border-neon-cyan/35 bg-neon-cyan/10 px-4 py-2 text-sm font-semibold text-neon-cyan transition hover:bg-neon-cyan/20"
         >
           超商調酒專區 →
@@ -320,6 +324,9 @@ function DrinkingGameSection() {
               <Link
                 key={tile.title}
                 to="/games"
+                onMouseEnter={() => prefetchRoute('/games')}
+                onFocus={() => prefetchRoute('/games')}
+                onTouchStart={() => prefetchRoute('/games')}
                 className="panel panel-hover flex flex-col gap-2 p-4 text-left sm:p-5"
               >
                 <span className="flex h-10 w-10 items-center justify-center rounded-full border border-neon-gold/50 bg-neon-gold/10 text-neon-gold">

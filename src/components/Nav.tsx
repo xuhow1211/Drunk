@@ -10,6 +10,7 @@
  */
 import { Link, NavLink } from 'react-router-dom';
 import { signOut, useAuth } from '../lib/authStore';
+import { prefetchRoute } from '../lib/routePrefetch';
 
 /** 導覽項目設定。 */
 const LINKS = [
@@ -52,6 +53,8 @@ function AuthArea() {
   return (
     <Link
       to="/auth"
+      onMouseEnter={() => prefetchRoute('/auth')}
+      onFocus={() => prefetchRoute('/auth')}
       className="ml-auto flex min-h-11 shrink-0 items-center rounded-full border border-neon-purple/60 bg-neon-purple/15 px-4 py-2 text-sm font-semibold text-ink transition hover:bg-neon-purple/25 no-underline sm:inline-flex sm:min-h-0 sm:px-3 sm:py-1.5 md:ml-0"
     >
       登入
@@ -82,6 +85,8 @@ export function Nav() {
               <NavLink
                 to={link.to}
                 end={link.end}
+                onMouseEnter={() => prefetchRoute(link.to)}
+                onFocus={() => prefetchRoute(link.to)}
                 className={({ isActive }) =>
                   [
                     // 手機版以 flex + min-h-11 撐出 44px 觸控高度；桌機回復原本的內距與顯示
