@@ -130,10 +130,15 @@ async function isAlreadyUploaded({ supabaseUrl, serviceKey }, recipeId) {
   }
 }
 
+/** 示意照片的快取秒數（1 年；檔名對應固定酒款，重跑覆蓋時再透過 x-upsert 更新）。 */
+const PHOTO_CACHE_CONTROL_SECONDS = '31536000';
+
 /**
  * 上傳單張照片（x-upsert：已存在就覆蓋）。
  *
  * 路徑固定為 <recipe-id>.webp；IBA 主圖實測為 webp。
+ * 明確指定 cache-control=31536000 取代 Supabase 預設的 3600 秒，
+ * 讓瀏覽器與邊緣節點長期快取靜態示意照片。
  * @returns {Promise<void>} 上傳失敗（非 2xx）時拋出錯誤
  */
 async function uploadPhoto({ supabaseUrl, serviceKey }, recipeId, buffer) {
@@ -141,6 +146,7 @@ async function uploadPhoto({ supabaseUrl, serviceKey }, recipeId, buffer) {
     method: 'POST',
     headers: storageHeaders(serviceKey, {
       'Content-Type': 'image/webp',
+      'cache-control': PHOTO_CACHE_CONTROL_SECONDS,
       'x-upsert': 'true',
     }),
     body: new Uint8Array(buffer),

@@ -161,7 +161,7 @@ describe('Storage REST：物件存在檢查與上傳', () => {
     await expect(isAlreadyUploaded(CREDENTIALS, 'negroni')).resolves.toBe(false);
   });
 
-  it('上傳送到物件端點，header 含 x-upsert 與 image/webp', async () => {
+  it('上傳送到物件端點，header 含 x-upsert、image/webp 與長效 cache-control', async () => {
     installFetch([
       { method: 'POST', urlSuffix: `${SUPABASE_URL}/storage/v1/object/${BUCKET_NAME}/negroni.webp`, status: 200 },
     ]);
@@ -170,6 +170,7 @@ describe('Storage REST：物件存在檢查與上傳', () => {
     expect(fetchCalls).toHaveLength(1);
     expect(fetchCalls[0].url).toBe(`${SUPABASE_URL}/storage/v1/object/${BUCKET_NAME}/negroni.webp`);
     expect(fetchCalls[0].headers['Content-Type']).toBe('image/webp');
+    expect(fetchCalls[0].headers['cache-control']).toBe('31536000');
     expect(fetchCalls[0].headers['x-upsert']).toBe('true');
     expect(fetchCalls[0].headers.Authorization).toBe(`Bearer ${SERVICE_KEY}`);
   });
