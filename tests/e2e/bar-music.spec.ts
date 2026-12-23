@@ -28,8 +28,10 @@ function collectPageErrors(page: Page): string[] {
   return errors;
 }
 
-/** 等待面板進入離線模式（串流不可用、已降級為合成環境音）。 */
+/** 點開小喇叭與開始播放，並等待面板進入離線模式（串流不可用、已降級為合成環境音）。 */
 async function waitForOfflinePanel(page: Page) {
+  await page.getByTestId('bar-music-gesture-chip').click();
+  await page.getByTestId('bar-music-start').click();
   const panel = page.getByTestId('bar-music-panel');
   await expect(panel).toContainText('離線模式', { timeout: 20_000 });
   return panel;
@@ -41,7 +43,21 @@ function isMobileViewport(page: Page): boolean {
 }
 
 test.describe('酒吧背景音', () => {
-  test('首頁右下角出現背景音面板並顯示頻道名稱', async ({ page }) => {
+  test('首次進站未點擊播放前不會向外部電台發起串流請求', async ({ page }) => {
+    const streamRequests: string[] = [];
+    await page.route('**/ice1.somafm.com/**', (route) => {
+      streamRequests.push(route.request().url());
+      return route.abort();
+    });
+
+    await page.goto('/');
+    await expect(page.getByTestId('bar-music-gesture-chip')).toBeVisible();
+    await page.waitForLoadState('networkidle');
+
+    expect(streamRequests).toEqual([]);
+  });
+
+  test('點擊開始播放後右下角出現背景音面板並顯示頻道名稱', async ({ page }) => {
     await blockStreams(page);
     await page.goto('/');
 

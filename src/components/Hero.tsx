@@ -1,8 +1,8 @@
 /**
  * 首頁主視覺區。
  *
- * 主標以字元漸顯方式入場，外層整體上浮；
- * 背景由 Layout 的流動光暈層提供，此處再疊一層專屬的柔和光斑。
+ * 首屏主標、說明與主要 CTA 立即呈現（避免長延遲拖慢 LCP），
+ * 背景由 Layout 的流動光暈層提供，此處再疊一層柔和光斑（純 radial-gradient，不加額外 blur）。
  * 手機版收斂垂直空間（小標題、一句話說明、CTA 併列一行），桌機維持原氣勢。
  */
 import { Link } from 'react-router-dom';
@@ -12,49 +12,11 @@ import { ArrowRightIcon } from './Icons';
 const TITLE = 'join 這麼喝';
 
 /**
- * 主標的漸層字。
- *
- * 每個字元各自帶一份漸層背景，並以 background-size 與 background-position
- * 切出整句漸層的其中一段，讓「紫 → 青 → 桃」的漸層在字與字之間連續延伸。
- *
- * 之所以不用「父層一次漸層 + 子層做動畫」的做法，是因為帶動畫的子層會形成
- * 自己的圖層，父層的 background-clip: text 便無法裁切到該子層的文字，
- * 整句主標會變成看不見。
- */
-function GradientTitle() {
-  const chars = TITLE.split('');
-  return (
-    <span className="inline-flex">
-      {chars.map((char, index) => (
-        <span
-          key={`${char}-${index}`}
-          className="animate-fade-in inline-block"
-          style={{
-            animationDelay: `${200 + index * 70}ms`,
-            backgroundImage: 'linear-gradient(96deg, #a855f7 0%, #22d3ee 48%, #fb7185 100%)',
-            backgroundSize: `${chars.length * 100}% 100%`,
-            backgroundPosition: `${(index / (chars.length - 1)) * 100}% 0`,
-            WebkitBackgroundClip: 'text',
-            backgroundClip: 'text',
-            color: 'transparent',
-          }}
-        >
-          {char}
-        </span>
-      ))}
-    </span>
-  );
-}
-
-/**
  * 首頁主視覺區的兩顆 CTA：手機版併成一列小顆，桌機維持原尺寸。
  */
 function HeroActions() {
   return (
-    <div
-      className="animate-rise mt-6 flex items-center justify-center gap-2.5 sm:mt-9 sm:gap-3"
-      style={{ animationDelay: '560ms' }}
-    >
+    <div className="mt-6 flex items-center justify-center gap-2.5 sm:mt-9 sm:gap-3">
       <Link
         to="/match"
         className="group inline-flex items-center gap-2 rounded-full bg-[linear-gradient(96deg,#a855f7,#22d3ee)] px-5 py-2.5 text-sm font-bold text-night-900 shadow-[0_10px_34px_-12px_rgba(168,85,247,0.95)] transition hover:shadow-[0_14px_40px_-10px_rgba(34,211,238,0.95)] sm:px-7 sm:py-3"
@@ -82,24 +44,21 @@ function HeroActions() {
 export function Hero() {
   return (
     <section className="relative overflow-hidden px-4 pb-10 pt-12 sm:px-6 sm:pb-14 sm:pt-24 lg:px-10">
-      {/* 專屬光斑 */}
+      {/* 專屬光斑（以 radial-gradient 漸變淡出，不疊額外 blur-3xl 以降低 GPU 合成成本） */}
       <div className="pointer-events-none absolute inset-0 -z-10" aria-hidden="true">
-        <div className="absolute left-1/2 top-4 h-[30rem] w-[30rem] -translate-x-1/2 animate-aurora-b rounded-full bg-[radial-gradient(circle_at_center,rgba(168,85,247,0.28),transparent_65%)] blur-3xl" />
+        <div className="absolute left-1/2 top-4 h-[30rem] w-[30rem] -translate-x-1/2 animate-aurora-b rounded-full bg-[radial-gradient(circle_at_center,rgba(168,85,247,0.24)_0%,rgba(168,85,247,0.08)_38%,transparent_70%)]" />
       </div>
 
       <div className="mx-auto max-w-3xl text-center">
-        <p className="animate-fade-in inline-flex items-center gap-2 rounded-full border border-neon-cyan/35 bg-neon-cyan/10 px-4 py-1.5 text-xs text-neon-cyan" style={{ animationDelay: '80ms' }}>
+        <p className="inline-flex items-center gap-2 rounded-full border border-neon-cyan/35 bg-neon-cyan/10 px-4 py-1.5 text-xs text-neon-cyan">
           勾選手邊材料，即刻算出只差最少的那一杯
         </p>
 
-        <h1 className="mt-4 animate-rise font-display text-4xl font-black leading-[1.08] tracking-tight sm:mt-6 sm:text-6xl lg:text-7xl">
-          <GradientTitle />
+        <h1 className="mt-4 font-display text-4xl font-black leading-[1.08] tracking-tight sm:mt-6 sm:text-6xl lg:text-7xl">
+          <span className="neon-text">{TITLE}</span>
         </h1>
 
-        <p
-          className="animate-rise mx-auto mt-4 max-w-2xl text-sm leading-relaxed text-ink-muted sm:mt-6 sm:text-lg"
-          style={{ animationDelay: '420ms' }}
-        >
+        <p className="mx-auto mt-4 max-w-2xl text-sm leading-relaxed text-ink-muted sm:mt-6 sm:text-lg">
           {/* 手機版說明壓成一句話，完整版只出現在桌機 */}
           <span className="sm:hidden">
             照著手邊材料點餐的調酒指南：勾選冰箱和酒櫃裡有的，就能算出只差最少的那一杯。

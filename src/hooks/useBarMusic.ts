@@ -134,8 +134,9 @@ function isAutoplayPolicyError(error: unknown): boolean {
  * 管理首頁的酒吧背景音。
  */
 export function useBarMusic(): BarMusicController {
+  // 改為點擊啟動：首次掛載停在 needs-gesture，不在首屏載入時連線外部電台串流搶頻寬
   const [status, setStatus] = useState<BarMusicStatus>(() =>
-    isDismissed() ? 'dismissed' : 'connecting',
+    isDismissed() ? 'dismissed' : 'needs-gesture',
   );
   const [channel, setChannel] = useState<BarMusicChannel>(resolveInitialChannel);
   const [volume, setVolumeState] = useState<number>(() => readStoredPreference().volume);
@@ -147,6 +148,8 @@ export function useBarMusic(): BarMusicController {
   const synthRef = useRef<AmbientSynth | null>(null);
   const fallbackTimerRef = useRef<number | null>(null);
   const disposedRef = useRef(false);
+  /** 使用者是否曾主動啟動過播放（未啟動前換台或掛載不主動連線串流）。 */
+  const playbackActivatedRef = useRef(false);
   /** 目前實際使用的音源：串流或合成環境音。 */
   const synthModeRef = useRef(false);
   /** 合成環境音是否真的在運作（供 toggle 判斷要啟動還是暫停）。 */
@@ -157,9 +160,11 @@ export function useBarMusic(): BarMusicController {
   const statusRef = useRef<BarMusicStatus>(status);
   const volumeRef = useRef(volume);
   const isMutedRef = useRef(isMuted);
+  const channelRef = useRef(channel);
   statusRef.current = status;
   volumeRef.current = volume;
   isMutedRef.current = isMuted;
+  channelRef.current = channel;
   synthRunningRef.current = synthRunning;
 
   /** 清除降級計時器。 */
@@ -223,97 +228,104 @@ export function useBarMusic(): BarMusicController {
       });
   }, [stopStream]);
 
-  /** 掛載時建立音訊元素。 */
-  useEffect(() => {
-    disposedRef.current = false;
+  /** 按需建立單例音訊元素並綁定事件（僅在使用者啟動播放時才建立）。 */
+  const ensureAudioElement = useCallback((): HTMLAudioElement => {
+    if (audioRef.current) return audioRef.current;
     const audio = new Audio();
     audio.preload = 'none';
     audio.loop = true;
     audio.volume = isMutedRef.current ? 0 : volumeRef.current;
-    audioRef.current = audio;
 
-    const handlePlaying = () => {
+    audio.addEventListener('playing', () => {
       clearFallbackTimer();
-      setStatus('playing');
-    };
-    const handleWaiting = () => setStatus('connecting');
-    const handleError = () => fallbackToSynth();
+      if (!disposedRef.current) setStatus('playing');
+    });
+    audio.addEventListener('waiting', () => {
+      if (!disposedRef.current && playbackActivatedRef.current && !synthModeRef.current) {
+        setStatus('connecting');
+      }
+    });
+    audio.addEventListener('error', () => {
+      if (playbackActivatedRef.current) fallbackToSynth();
+    });
 
-    audio.addEventListener('playing', handlePlaying);
-    audio.addEventListener('waiting', handleWaiting);
-    audio.addEventListener('error', handleError);
+    audioRef.current = audio;
+    return audio;
+  }, [clearFallbackTimer, fallbackToSynth]);
 
+  /** 卸載時釋放串流、計時器與合成器。 */
+  useEffect(() => {
+    disposedRef.current = false;
     return () => {
       disposedRef.current = true;
-      audio.removeEventListener('playing', handlePlaying);
-      audio.removeEventListener('waiting', handleWaiting);
-      audio.removeEventListener('error', handleError);
       stopStream();
       synthRef.current?.stop();
       synthRef.current = null;
+      audioRef.current = null;
     };
-  }, [clearFallbackTimer, fallbackToSynth, stopStream]);
+  }, [stopStream]);
+
+  /** 連線指定頻道串流並啟動降級安全網。 */
+  const connectStream = useCallback(
+    (streamUrl: string) => {
+      const audio = ensureAudioElement();
+      clearFallbackTimer();
+      audio.src = streamUrl;
+      setStatus('connecting');
+
+      const attempt = audio.play();
+      if (attempt) {
+        attempt
+          .then(() => {
+            if (!disposedRef.current) {
+              clearFallbackTimer();
+              setStatus('playing');
+            }
+          })
+          .catch((error: unknown) => {
+            if (disposedRef.current) return;
+            if (isAutoplayPolicyError(error)) {
+              clearFallbackTimer();
+              setStatus('needs-gesture');
+            } else {
+              fallbackToSynth();
+            }
+          });
+      }
+
+      // 串流連不上時降級為合成環境音（play() 既無 resolve 也無 reject 的安全網）
+      fallbackTimerRef.current = window.setTimeout(() => {
+        fallbackTimerRef.current = null;
+        fallbackToSynth();
+      }, FALLBACK_DELAY_MS);
+    },
+    [clearFallbackTimer, ensureAudioElement, fallbackToSynth],
+  );
 
   /**
-   * 頻道變更時切換音源並重新播放。
-   *
-   * 相依陣列只有 channel：狀態更新不應該重新觸發這個 effect，
-   * 否則會陷入「設定狀態 → 重新執行 effect → 再設定狀態」的迴圈。
+   * 頻道變更時記住頻道，若已啟動播放且未暫停／未降級，則立即切換串流。
+   * 未啟動播放前不建立連線，避免進站就發起外部串流請求。
    */
   useEffect(() => {
-    const audio = audioRef.current;
-    if (!audio) return;
-
     try {
       window.sessionStorage.setItem(BAR_MUSIC_CHANNEL_STORAGE_KEY, channel.id);
     } catch {
       // 無法記錄時不影響播放
     }
 
-    // 已降級為合成音時改頻道沒有意義，先維持合成音播放
-    if (synthModeRef.current) return;
-    // 使用者已關閉背景音時不再自動播放
-    if (statusRef.current === 'dismissed') return;
+    if (!playbackActivatedRef.current) return undefined;
+    if (synthModeRef.current) return undefined;
+    if (statusRef.current === 'dismissed') return undefined;
 
-    audio.src = channel.streamUrl;
-
-    // 使用者已暫停時只換來源，不自動恢復播放
-    if (statusRef.current === 'paused') return;
-
-    setStatus('connecting');
-
-    const attempt = audio.play();
-    if (attempt) {
-      attempt
-        .then(() => {
-          if (!disposedRef.current) setStatus('playing');
-        })
-        .catch((error: unknown) => {
-          if (disposedRef.current) return;
-          // 只有被自動播放政策擋下才需要使用者點一次；
-          // 其他失敗（連不上、格式不支援）代表串流不可用，該降級為合成環境音。
-          if (isAutoplayPolicyError(error)) {
-            // 自動播放被擋下不代表串流有問題，因此必須取消降級計時器。
-            // 否則計時器到點會把「請點擊播放」的卡片換成離線模式面板，
-            // 使用者不但看不到提示，合成音也因為沒有互動而無法啟動，
-            // 結果就是整頁完全沒有聲音。
-            clearFallbackTimer();
-            setStatus('needs-gesture');
-          } else {
-            fallbackToSynth();
-          }
-        });
+    if (statusRef.current === 'paused') {
+      const audio = audioRef.current;
+      if (audio) audio.src = channel.streamUrl;
+      return undefined;
     }
 
-    // 串流連不上時降級為合成環境音。
-    // 這是安全網：play() 沒有 resolve 也沒有 reject 的情況才會走到這裡。
-    fallbackTimerRef.current = window.setTimeout(() => {
-      fallbackTimerRef.current = null;
-      fallbackToSynth();
-    }, FALLBACK_DELAY_MS);
-
+    connectStream(channel.streamUrl);
     return clearFallbackTimer;
-  }, [channel, clearFallbackTimer, fallbackToSynth]);
+  }, [channel, clearFallbackTimer, connectStream]);
 
   /** 音量變更套用到當下的播放來源。 */
   useEffect(() => {
@@ -333,8 +345,7 @@ export function useBarMusic(): BarMusicController {
   }, [volume, isMuted]);
 
   const start = useCallback(() => {
-    const audio = audioRef.current;
-    if (!audio) return;
+    playbackActivatedRef.current = true;
 
     // 已經降級為合成音，直接重新啟動合成音
     if (synthModeRef.current) {
@@ -345,23 +356,8 @@ export function useBarMusic(): BarMusicController {
       return;
     }
 
-    setStatus('connecting');
-    const attempt = audio.play();
-    if (attempt) {
-      attempt
-        .then(() => {
-          if (!disposedRef.current) setStatus('playing');
-        })
-        .catch((error: unknown) => {
-          if (disposedRef.current) return;
-          if (isAutoplayPolicyError(error)) {
-            setStatus('needs-gesture');
-          } else {
-            fallbackToSynth();
-          }
-        });
-    }
-  }, [fallbackToSynth]);
+    connectStream(channelRef.current.streamUrl);
+  }, [connectStream]);
 
   const pause = useCallback(() => {
     if (!synthModeRef.current) {
