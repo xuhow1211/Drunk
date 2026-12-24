@@ -15,7 +15,7 @@
  * 才轉入 bidding 並以 now() 重設真正的喊牌倒數起點。
  * 桌機（≥1024px）改雙欄：左玩家列／右主操作與紀錄，手機維持單欄基準。
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useAuth } from '../../lib/authStore';
 import {
@@ -38,11 +38,47 @@ import type {
   RevealEntry,
 } from '../../lib/games/gameTypes';
 import { BID_FACE_RANGE, isValidBid } from '../../lib/games/bidRules';
+import {
+  createDiceAudioEngine,
+  loadSfxMuted,
+  saveSfxMuted,
+} from '../../lib/games/diceAudio';
+import { analyzeReveal } from '../../lib/games/scene3d/revealHighlight';
+import type {
+  DiceSceneSnapshot,
+  RevealSnapshot,
+  ViewMode,
+} from '../../lib/games/scene3d/types';
+import { StageErrorBoundary } from '../../components/games3d/StageErrorBoundary';
+import { isWebGLSupported } from '../../components/games3d/webglSupport';
 import { GAMES_LINK_BTN, GamesAuthGate } from './GamesAuthGate';
 
-/** 開盅顯示的停留上限毫秒數（之後自動切回新回合視圖，可提前關閉）。 */
+/** 3D 酒吧牌桌懶載入元件（僅在進入遊戲主頁且啟用 3D 模式時下載 vendor-three）。 */
+const DiceTableCanvas = lazy(() => import('../../components/games3d/DiceTableCanvas'));
 
-/** 開盅顯示的停留下限毫秒數（短回合仍看得清開盅結果）。 */
+/** 檢視模式（3D / 2D）偏好儲存鍵。 */
+const VIEW_MODE_STORAGE_KEY = 'join-dice-view-mode';
+
+/** 讀取本地檢視模式偏好；不支援 WebGL 時一律回退至 2D。 */
+function loadViewMode(webglOk: boolean): ViewMode {
+  if (!webglOk) return '2d';
+  try {
+    const saved = window.localStorage.getItem(VIEW_MODE_STORAGE_KEY);
+    if (saved === '2d' || saved === '3d') return saved;
+  } catch {
+    // 隱私瀏覽或 storage 停用時忽略
+  }
+  return '3d';
+}
+
+/** 儲存檢視模式偏好至 localStorage。 */
+function saveViewMode(mode: ViewMode): void {
+  try {
+    window.localStorage.setItem(VIEW_MODE_STORAGE_KEY, mode);
+  } catch {
+    // 隱私瀏覽或 storage 停用時忽略
+  }
+}
 
 /** 倒數警示門檻（秒）：剩餘 ≤ 5 秒改為警示色。 */
 const COUNTDOWN_WARN_SECONDS = 5;
@@ -169,26 +205,59 @@ interface PlayTopBarProps {
   roomId: string;
   /** 回合編號。 */
   roundNo: number;
+  /** 目前實際生效的檢視模式。 */
+  activeViewMode: ViewMode;
+  /** WebGL 是否可用（不可用時停用切換並註記）。 */
+  webglAvailable: boolean;
+  /** 切換 3D / 2D 檢視模式。 */
+  onToggleViewMode: () => void;
+  /** 是否靜音音效。 */
+  sfxMuted: boolean;
+  /** 切換音效開關。 */
+  onToggleSfx: () => void;
 }
 
 /**
- * 頂列：房 ID、第 N 輪、離開（回大廳）。
+ * 頂列：房 ID、第 N 輪、3D/2D 切換、音效開關、離開（回大廳）。
  *
  * @param props 頂列參數
  */
 function PlayTopBar(props: PlayTopBarProps) {
+  const is3d = props.activeViewMode === '3d';
   return (
-    <header className="flex items-center justify-between gap-2">
-      <div>
+    <header className="flex flex-wrap items-center justify-between gap-2">
+      <div className="min-w-0">
         <p className="font-display text-2xl font-black tracking-[0.2em] text-ink">{props.roomId}</p>
         <p className="text-xs text-ink-muted">第 {props.roundNo} 輪</p>
       </div>
-      <Link
-        to={`/games/room/${props.roomId}`}
-        className="min-h-[44px] rounded-full border border-neon-pink/40 bg-neon-pink/10 px-4 py-2 text-sm font-semibold text-neon-pink transition hover:bg-neon-pink/20 no-underline"
-      >
-        離開
-      </Link>
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          data-testid="view-mode-toggle"
+          aria-pressed={is3d}
+          disabled={!props.webglAvailable}
+          onClick={props.onToggleViewMode}
+          title={props.webglAvailable ? '切換 3D / 2D 介面' : '目前裝置不支援 WebGL，已自動使用 2D 模式'}
+          className="min-h-[44px] rounded-full border border-white/15 bg-white/5 px-3 text-xs font-semibold text-ink transition hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          {!props.webglAvailable ? '2D（無 WebGL）' : is3d ? '3D' : '2D'}
+        </button>
+        <button
+          type="button"
+          data-testid="sfx-toggle"
+          aria-pressed={!props.sfxMuted}
+          onClick={props.onToggleSfx}
+          className="min-h-[44px] rounded-full border border-white/15 bg-white/5 px-3 text-xs font-semibold text-ink transition hover:bg-white/10"
+        >
+          {props.sfxMuted ? '靜音' : '音效開'}
+        </button>
+        <Link
+          to={`/games/room/${props.roomId}`}
+          className="flex min-h-[44px] items-center rounded-full border border-neon-pink/40 bg-neon-pink/10 px-4 py-2 text-sm font-semibold text-neon-pink transition hover:bg-neon-pink/20 no-underline"
+        >
+          離開
+        </Link>
+      </div>
     </header>
   );
 }
@@ -569,13 +638,15 @@ interface RevealPanelProps {
   players: PlayerView[];
   /** 結果描述（繁中）。 */
   note: string | null;
+  /** 是否為 3D 模式（採半透明底部浮動條，不黑幕遮蔽 3D 牌桌）。 */
+  is3DMode?: boolean;
   /** 按下關閉時的回呼（關閉後上層改顯示可收合的開盅摘要）。 */
   onClose: () => void;
 }
 
 /**
  * 開盅顯示：全員骰子與結果描述；骰子逐張翻出（依序延遲），
- * 可由關閉鈕提前收起，亦可等自動關閉（由上層計時）。
+ * 可由關閉鈕提前收起。3D 模式下改為半透明底部浮動條，讓玩家直接檢視與拖曳 3D 桌面。
  *
  * @param props 面板參數
  */
@@ -587,6 +658,52 @@ function RevealPanel(props: RevealPanelProps) {
     offset += entry.dice.length;
     return Math.min(start * REVEAL_STAGGER_MS, REVEAL_STAGGER_TOTAL_MS);
   });
+
+  if (props.is3DMode) {
+    return (
+      <div
+        className="pointer-events-none fixed inset-x-0 bottom-0 z-50 flex justify-center px-3 pb-[calc(4.5rem+env(safe-area-inset-bottom))] md:px-6 md:pb-6"
+        role="dialog"
+        aria-label={`第 ${props.roundNo} 輪開盅結果`}
+        data-testid="reveal-panel"
+      >
+        <div className="pointer-events-auto panel w-full max-w-lg bg-night-900/85 p-4 shadow-[0_14px_40px_rgba(0,0,0,0.55)] md:backdrop-blur-md">
+          <div className="flex items-center justify-between gap-2">
+            <p className="font-display text-base font-bold text-ink">
+              第 {props.roundNo} 輪 開盅
+            </p>
+            <span className="text-[11px] text-ink-muted">全員確認後開始下一輪</span>
+          </div>
+          {props.note ? (
+            <p className="mt-1.5 text-sm font-medium text-neon-gold" data-testid="resolve-note">
+              {props.note}
+            </p>
+          ) : null}
+          <ul className="mt-2.5 flex max-h-28 flex-col gap-1.5 overflow-y-auto pr-1">
+            {props.reveal.map((entry, listIndex) => {
+              const name =
+                props.players.find((p) => p.userId === entry.user_id)?.displayName ?? '玩家';
+              return (
+                <li key={entry.user_id} className="flex items-center justify-between gap-3">
+                  <span className="truncate text-xs text-ink">{name}</span>
+                  <MiniDiceRow dice={entry.dice} startDelay={startDelays[listIndex]} />
+                </li>
+              );
+            })}
+          </ul>
+          <button
+            type="button"
+            onClick={props.onClose}
+            data-testid="reveal-close"
+            className="mt-3 min-h-[44px] w-full rounded-full border border-neon-cyan/60 bg-neon-cyan/20 px-5 text-sm font-semibold text-neon-cyan transition hover:bg-neon-cyan/30"
+          >
+            確認，開始下一輪
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 px-4"
@@ -902,11 +1019,41 @@ function PlayDetail() {
     };
   }, []);
 
+  // 減少動態偏好即時監聽
+  const [reducedMotion, setReducedMotion] = useState(() => prefersReducedMotion());
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const onChange = (event: MediaQueryListEvent) => setReducedMotion(event.matches);
+    setReducedMotion(mq.matches);
+    mq.addEventListener?.('change', onChange);
+    return () => mq.removeEventListener?.('change', onChange);
+  }, []);
+
+  // WebGL 預檢與三層降級狀態
+  const [webglSupported] = useState(() => isWebGLSupported());
+  const [webglFailed, setWebglFailed] = useState(false);
+  const webglAvailable = webglSupported && !webglFailed;
+  const [viewMode, setViewMode] = useState<ViewMode>(() => loadViewMode(webglSupported));
+  const activeViewMode: ViewMode = webglAvailable ? viewMode : '2d';
+
+  // 程式合成音效引擎與靜音偏好
+  const [sfxMuted, setSfxMuted] = useState(() => loadSfxMuted());
+  const audioEngine = useMemo(() => createDiceAudioEngine(loadSfxMuted()), []);
+  useEffect(() => {
+    audioEngine.setMuted(sfxMuted);
+  }, [audioEngine, sfxMuted]);
+  useEffect(() => () => audioEngine.dispose(), [audioEngine]);
+
+  // 偷看狀態：預設蓋緊（peekPinned = false），按住或常駐展開時開啟
+  const [peekPinned, setPeekPinned] = useState(false);
+  const [peekHolding, setPeekHolding] = useState(false);
+
   const { session, round, players, dice, loading, error } = useGameState(
     Number.isFinite(sessionId) ? sessionId : -1,
     // 開盅列以事件直送（reveal 事件與下一回合在同一交易送達、批次更新
     // 會跳過中間渲染，須在訂閱回呼上拋，見下方 applyReveal）
-    (round) => applyRevealRef.current(round),
+    (targetRound) => applyRevealRef.current(targetRound),
   );
 
   const [busy, setBusy] = useState(false);
@@ -915,25 +1062,63 @@ function PlayDetail() {
   const lastTimeoutKeyRef = useRef<string>('');
   // 開盅顯示：以「回合＋手數」為鍵，避免同一開盅反覆觸發
   const lastRevealKeyRef = useRef<string>('');
-  const [revealView, setRevealView] = useState<
-    { roundNo: number; entries: RevealEntry[]; note: string | null } | null
-  >(null);
-  // 開盅摘要：覆蓋關閉（按鈕或計時）後留下的可收合條，不遮擋操作區
+  const [revealView, setRevealView] = useState<RevealSnapshot | null>(null);
+  // 開盅摘要：覆蓋關閉後留下的可收合條，不遮擋操作區
   const [revealSummary, setRevealSummary] = useState<
     { roundNo: number; entries: RevealEntry[]; note: string | null } | null
   >(null);
+  // 追蹤最新喊牌中回合資訊，供開盅時同一交易到達下回合仍能還原完整脈絡
+  const lastBiddingRoundRef = useRef<{
+    roundNo: number;
+    bidCount: number | null;
+    bidFace: number | null;
+    bidUser: string | null;
+    currentSeat: number;
+  } | null>(null);
+  const playersRef = useRef<PlayerView[]>(players);
+  playersRef.current = players;
+  const sessionWinnerRef = useRef<string | null>(session?.winner ?? null);
+  sessionWinnerRef.current = session?.winner ?? null;
+
   // 逾時代打提示（一次性；顯示 PROXY_NOTICE_MS 後自動收起）
   const [proxyNotice, setProxyNotice] = useState<string | null>(null);
   const proxyNoticeTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const proxyDetectTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
-  // 我的骰子搖骰：以「回合編號」為鍵，同一回合只搖一次
+
+  // 搖骰控制：僅於真正進入新一輪 bidding 時遞增 shakeNonce
   const lastShakenRoundRef = useRef<number>(0);
+  const lastObservedRoundStatusRef = useRef<string | null>(null);
+  const [shakeNonce, setShakeNonce] = useState(0);
   const [shaking, setShaking] = useState(false);
+
+  useEffect(() => {
+    if (round?.status === 'bidding') {
+      lastBiddingRoundRef.current = {
+        roundNo: round.roundNo,
+        bidCount: round.bidCount,
+        bidFace: round.bidFace,
+        bidUser: round.bidUser,
+        currentSeat: round.currentSeat,
+      };
+    }
+  }, [round]);
+
+  // 換回合或視窗失焦／切背景時強制釋放按住偷看
+  useEffect(() => {
+    setPeekHolding(false);
+  }, [round?.roundNo]);
+  useEffect(() => {
+    const release = () => setPeekHolding(false);
+    window.addEventListener('blur', release);
+    document.addEventListener('visibilitychange', release);
+    return () => {
+      window.removeEventListener('blur', release);
+      document.removeEventListener('visibilitychange', release);
+    };
+  }, []);
 
   // 倒數歸零：呼叫一次 sync_timeout（逾時代理；SQL 端冪等），前端節流防重複。
   // await_ack 的到期意義為「確認逾時上限」：SQL 端代全員確認後轉入 bidding。
-  // 鍵含狀態：同一回合由 await_ack 轉入 bidding 時（deadline 重設前後）
-  // 不會被同一鍵擋下，兩階段各自只送一次。
   useEffect(() => {
     if (!round || (round.status !== 'bidding' && round.status !== 'await_ack')) return;
     if (Date.parse(round.deadlineAt) > nowMs) return;
@@ -945,11 +1130,20 @@ function PlayDetail() {
     });
   }, [round, nowMs, sessionId]);
 
-  // 我的骰子載入（新回合）時短暫搖骰；偏好減少動態者直接顯示結果
+  // 我的骰子載入（新回合進入 bidding，或 await_ack → bidding）時觸發一次搖骰扣桌
   useEffect(() => {
-    if (!round || !dice || dice.length === 0) return;
-    if (lastShakenRoundRef.current === round.roundNo) return;
+    if (!round) return;
+    const prevStatus = lastObservedRoundStatusRef.current;
+    lastObservedRoundStatusRef.current = round.status;
+
+    const enteringBidding =
+      round.status === 'bidding' &&
+      lastShakenRoundRef.current !== round.roundNo &&
+      (Boolean(dice && dice.length > 0) || prevStatus === 'await_ack');
+
+    if (!enteringBidding) return;
     lastShakenRoundRef.current = round.roundNo;
+    setShakeNonce((prev) => prev + 1);
     if (prefersReducedMotion()) return;
     setShaking(true);
     const timer = setTimeout(() => setShaking(false), 700);
@@ -966,37 +1160,68 @@ function PlayDetail() {
     proxyNoticeTimerRef.current = setTimeout(() => setProxyNotice(null), PROXY_NOTICE_MS);
   };
 
-  // 開盅顯示共用入口：以「回合＋手數」為鍵去重，覆蓋不自動消失，
-  // 由「確認，開始下一輪」或全員確認轉入 bidding 收起。兩條來源：(1) 訂閱事件 onReveal——challenge_bid
-  // 的開盅事件與下一回合在同一交易送出且間隔極短，批次更新可能跳過中間
-  // 渲染，不能只靠 (2) 下方的回合狀態 effect（重新整理時抓到既有開盅列）。
+  // 開盅顯示共用入口：以「回合＋手數」為鍵去重，並補齊 RevealSnapshot 脈絡
   const applyReveal = (target: GameRound) => {
-    if (!target.reveal || session?.winner) return;
+    if (!target.reveal || sessionWinnerRef.current) return;
     const key = `${target.roundNo}:${target.bidSeq}`;
     if (lastRevealKeyRef.current === key) return;
     lastRevealKeyRef.current = key;
-    const view = {
+
+    const biddingCtx =
+      lastBiddingRoundRef.current?.roundNo === target.roundNo
+        ? lastBiddingRoundRef.current
+        : null;
+    const bidCount = target.bidCount ?? biddingCtx?.bidCount ?? null;
+    const bidFace = target.bidFace ?? biddingCtx?.bidFace ?? null;
+    const bidUser = target.bidUser ?? biddingCtx?.bidUser ?? null;
+    const challengerSeat = biddingCtx?.currentSeat ?? null;
+    const currentPlayers = playersRef.current;
+    const challengerUserId =
+      challengerSeat !== null
+        ? currentPlayers.find((p) => p.seat === challengerSeat)?.userId ?? null
+        : null;
+    const analysis = analyzeReveal(
+      target.reveal,
+      bidCount,
+      bidFace,
+      bidUser,
+      challengerUserId,
+    );
+    const loserPlayer = analysis.loserUserId
+      ? currentPlayers.find((p) => p.userId === analysis.loserUserId) ?? null
+      : null;
+
+    const snapshot: RevealSnapshot = {
       roundNo: target.roundNo,
       entries: target.reveal,
-      note: target.resolveNote,
+      note: target.resolveNote ?? '',
+      bidCount,
+      bidFace,
+      bidUser,
+      challengerSeat,
+      loserUserId: analysis.loserUserId,
+      isGameEnding: Boolean(loserPlayer && loserPlayer.diceLeft <= 1),
     };
     setRevealSummary(null);
-    setRevealView(view);
-
+    setRevealView(snapshot);
   };
   const applyRevealRef = useRef(applyReveal);
   applyRevealRef.current = applyReveal;
 
   /** 確認看過開盅並收起（覆蓋 → 摘要條）；ack 冪等，失敗不阻擋關閉。 */
-  const closeRevealNow = () => {
+  const closeRevealNow = useCallback(() => {
+    if (!revealView) return;
     const current = revealView;
-    if (!current) return;
     setRevealView(null);
-    setRevealSummary({ ...current });
+    setRevealSummary({
+      roundNo: current.roundNo,
+      entries: [...current.entries],
+      note: current.note || null,
+    });
     void ackReveal(sessionId).catch(() => {
       // ack 失敗（含 resolving 過場）不上錯誤；摘要條保留、可自行再確認
     });
-  };
+  }, [revealView, sessionId]);
 
   useEffect(() => {
     if (!round || !round.reveal || session?.winner) return;
@@ -1006,7 +1231,7 @@ function PlayDetail() {
   useEffect(() => {
     if (!revealView || round?.status !== 'bidding') return;
     closeRevealNow();
-  }, [round, revealView]);
+  }, [round, revealView, closeRevealNow]);
   useEffect(
     () => () => {
       clearTimeout(proxyNoticeTimerRef.current);
@@ -1014,6 +1239,85 @@ function PlayDetail() {
     },
     [],
   );
+
+  const handleToggleViewMode = useCallback(() => {
+    audioEngine.unlock();
+    if (!webglAvailable) return;
+    setViewMode((prev) => {
+      const next: ViewMode = prev === '3d' ? '2d' : '3d';
+      saveViewMode(next);
+      return next;
+    });
+  }, [audioEngine, webglAvailable]);
+
+  const handleToggleSfx = useCallback(() => {
+    setSfxMuted((prev) => {
+      const next = !prev;
+      saveSfxMuted(next);
+      if (!next) {
+        audioEngine.setMuted(false);
+        audioEngine.unlock();
+      }
+      return next;
+    });
+  }, [audioEngine]);
+
+  const handleWebglFallback = useCallback((_reason: string) => {
+    setWebglFailed(true);
+  }, []);
+
+  const handleTogglePeekPinned = useCallback(() => {
+    audioEngine.unlock();
+    setPeekPinned((prev) => !prev);
+  }, [audioEngine]);
+
+  const handlePeekHoldingChange = useCallback(
+    (holding: boolean) => {
+      if (holding) audioEngine.unlock();
+      setPeekHolding(holding);
+    },
+    [audioEngine],
+  );
+
+  const sceneSnapshot: DiceSceneSnapshot | null = useMemo(() => {
+    if (!session || !round) return null;
+    return {
+      sessionId: String(session.sessionId),
+      roundNo: round.roundNo,
+      roundStatus: round.status,
+      currentSeat: round.currentSeat,
+      bidSeq: round.bidSeq,
+      bidCount: round.bidCount,
+      bidFace: round.bidFace,
+      bidUser: round.bidUser,
+      deadlineAt: round.deadlineAt,
+      turnSeconds: session.turnSeconds,
+      nowMs,
+      players,
+      selfUserId: user?.id ?? null,
+      myDice: dice,
+      reveal: revealView,
+      winnerUserId: session.winner,
+      shakeNonce,
+      peekPinned,
+      peekHolding,
+      reducedMotion,
+      sfxMuted,
+    };
+  }, [
+    session,
+    round,
+    nowMs,
+    players,
+    user?.id,
+    dice,
+    revealView,
+    shakeNonce,
+    peekPinned,
+    peekHolding,
+    reducedMotion,
+    sfxMuted,
+  ]);
 
   if (loading) {
     return (
@@ -1042,15 +1346,10 @@ function PlayDetail() {
     round?.status === 'bidding' &&
     Boolean(me && !me.eliminated && me.seat === round.currentSeat) &&
     !gameOver;
+  const is3D = activeViewMode === '3d';
+  const peekOpen = peekPinned || peekHolding;
 
-  /**
-   * 逾時代打的回覆查證（審查第 5 項）：送出的操作若在 deadline 已過的
-   * 手上執行，SQL 會先代打再看是否仍是自己的回合，代打結果會回 204。
-   * 回覆成功後短等再查 game_actions：該回合最新一筆若為 timeout_*，
-   * 顯示一次性行內提示（不遮擋，數秒自動收起）。
-   *
-   * @param capturedRoundNo 送出時的回合編號
-   */
+  /** 逾時代打的回覆查證。 */
   const detectProxyActed = (capturedRoundNo: number) => {
     const timer = setTimeout(() => {
       void (async () => {
@@ -1071,6 +1370,7 @@ function PlayDetail() {
 
   /** 送出喊牌；失敗時顯示繁中錯誤；逾時被代打時顯示一次性提示。 */
   const handleBid = async (count: number, face: number) => {
+    audioEngine.unlock();
     if (busy || myTurn === false) return;
     const capturedRoundNo = round?.roundNo;
     const deadlinePassed = round
@@ -1082,8 +1382,6 @@ function PlayDetail() {
       await submitBid(sessionId, count, face);
       if (deadlinePassed && capturedRoundNo != null) detectProxyActed(capturedRoundNo);
     } catch (cause) {
-      // 逾時已在伺服端代打：此時送出會收到「不是你的回合」類錯誤，
-      // 同樣走查證顯示一次性提示，不以原始錯誤誤導玩家
       if (deadlinePassed && capturedRoundNo != null) {
         detectProxyActed(capturedRoundNo);
         setActionError(null);
@@ -1097,6 +1395,7 @@ function PlayDetail() {
 
   /** 送出質疑；失敗時顯示繁中錯誤；逾時被代打時顯示一次性提示。 */
   const handleChallenge = async () => {
+    audioEngine.unlock();
     if (busy || myTurn === false) return;
     const capturedRoundNo = round?.roundNo;
     const deadlinePassed = round
@@ -1121,6 +1420,7 @@ function PlayDetail() {
 
   /** 確認看過開盅結果（冪等）：全員確認完 SQL 端自動轉入喊牌並重設倒數。 */
   const handleAck = async () => {
+    audioEngine.unlock();
     if (busy) return;
     setBusy(true);
     setActionError(null);
@@ -1133,131 +1433,274 @@ function PlayDetail() {
     }
   };
 
-  // 等待提示中，「○○」換成實際的當前玩家名（非自己回合才有意義）
   const currentActor = players.find(
     (p) => !p.eliminated && p.seat === round?.currentSeat,
   );
 
-  return (
-    <div className="pb-36 pt-6 sm:pb-24">
-      <div className="mx-auto flex max-w-[480px] flex-col gap-4 px-4 sm:px-6 lg:max-w-[1020px] lg:grid lg:grid-cols-[minmax(280px,340px)_minmax(0,1fr)] lg:items-start lg:gap-5">
-        <div className="lg:col-span-2">
-          <PlayTopBar roomId={session.roomId} roundNo={round?.roundNo ?? 1} />
+  // 我的骰子區（3D 模式採精巧 2D 快看條＋按住偷看＋常駐展開開關；2D 模式維持經典卡片）
+  const myDiceSection = is3D ? (
+    <section aria-label="我的骰子" className="panel flex flex-col gap-2.5 p-3 sm:flex-row sm:items-center sm:justify-between">
+      <div className="min-w-0">
+        <p className="text-[11px] font-semibold text-ink-muted">
+          我的骰子
+          {me && !me.eliminated ? `：剩 ${me.diceLeft} 顆` : ''}
+          {!me?.eliminated && !peekOpen ? '（已蓋緊）' : ''}
+        </p>
+        {me?.eliminated ? (
+          <p className="mt-1 text-xs font-semibold text-ink-muted">已淘汰，本局觀戰等待結束。</p>
+        ) : dice && dice.length > 0 ? (
+          <div
+            className={`dice-peek-veil mt-1.5 flex flex-wrap gap-1.5 ${
+              !peekOpen && !revealView && !gameOver ? 'dice-peek-veil-closed' : ''
+            } ${shaking ? 'dice-shake' : ''}`}
+            data-testid="my-dice"
+          >
+            {dice.map((value, index) => (
+              <DiceFace key={index} value={value} size={34} />
+            ))}
+          </div>
+        ) : (
+          <p className="mt-1 text-xs text-ink-muted">等待擲骰……</p>
+        )}
+      </div>
+      {me && !me.eliminated && !gameOver ? (
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
+          <button
+            type="button"
+            data-testid="peek-hold-btn"
+            onPointerDown={() => handlePeekHoldingChange(true)}
+            onPointerUp={() => handlePeekHoldingChange(false)}
+            onPointerCancel={() => handlePeekHoldingChange(false)}
+            onPointerLeave={() => handlePeekHoldingChange(false)}
+            onKeyDown={(event) => {
+              if ((event.key === ' ' || event.key === 'Enter') && !event.repeat) {
+                event.preventDefault();
+                handlePeekHoldingChange(true);
+              }
+            }}
+            onKeyUp={(event) => {
+              if (event.key === ' ' || event.key === 'Enter') {
+                handlePeekHoldingChange(false);
+              }
+            }}
+            onBlur={() => handlePeekHoldingChange(false)}
+            className="min-h-[44px] touch-none select-none rounded-full border border-neon-purple/50 bg-neon-purple/15 px-3.5 text-xs font-semibold text-ink transition hover:bg-neon-purple/30"
+          >
+            按住偷看
+          </button>
+          <button
+            type="button"
+            data-testid="peek-pin-toggle"
+            aria-pressed={peekPinned}
+            onClick={handleTogglePeekPinned}
+            className={`min-h-[44px] rounded-full border px-3.5 text-xs font-semibold transition ${
+              peekPinned
+                ? 'border-neon-cyan/70 bg-neon-cyan/25 text-neon-cyan'
+                : 'border-white/15 bg-white/5 text-ink hover:bg-white/10'
+            }`}
+          >
+            {peekPinned ? '蓋回骰盅' : '常駐展開'}
+          </button>
         </div>
-        <div className="lg:col-start-1">
-          <PlayerStrip
-            players={players}
-            currentSeat={round?.currentSeat ?? 0}
-            selfId={user?.id ?? null}
+      ) : null}
+    </section>
+  ) : (
+    <section aria-label="我的骰子" className="panel p-4">
+      <p className="text-xs font-semibold text-ink-muted">
+        我的骰子
+        {me && !me.eliminated ? `：剩 ${me.diceLeft} 顆` : ''}
+      </p>
+      {me?.eliminated ? (
+        <p className="mt-2 text-sm font-semibold text-ink-muted">已淘汰，本局觀戰等待結束。</p>
+      ) : dice && dice.length > 0 ? (
+        <div
+          className={`mt-2 flex flex-wrap gap-2 ${shaking ? 'dice-shake' : ''}`}
+          data-testid="my-dice"
+        >
+          {dice.map((value, index) => (
+            <DiceFace key={index} value={value} size={56} />
+          ))}
+        </div>
+      ) : (
+        <p className="mt-2 text-sm text-ink-muted">等待擲骰……</p>
+      )}
+    </section>
+  );
+
+  // 操作區／確認面板／結算卡
+  const actionSection = gameOver ? (
+    <GameOverCard
+      winnerId={session.winner}
+      players={players}
+      roomId={session.roomId}
+      selfId={user?.id ?? null}
+    />
+  ) : round && me && !me.eliminated ? (
+    round.status === 'await_ack' ? (
+      <AckConfirmPanel
+        round={round}
+        players={players}
+        selfId={user?.id ?? null}
+        nowMs={nowMs}
+        busy={busy}
+        onAck={() => void handleAck()}
+      />
+    ) : (
+      <BidControls
+        round={round}
+        totalDice={totalDice}
+        myTurn={myTurn}
+        waitingName={currentActor?.displayName ?? '玩家'}
+        busy={busy}
+        onBid={(count, face) => void handleBid(count, face)}
+        onChallenge={() => void handleChallenge()}
+      />
+    )
+  ) : null;
+
+  const actionNotice =
+    actionError || proxyNotice ? (
+      <div data-testid="action-notice">
+        {actionError ? (
+          <p className="text-xs text-neon-pink" role="alert">
+            {actionError}
+          </p>
+        ) : null}
+        {proxyNotice ? (
+          <p className="text-xs text-neon-gold" role="status" data-testid="proxy-notice">
+            [!] {proxyNotice}
+          </p>
+        ) : null}
+      </div>
+    ) : null;
+
+  const stageFallback = (
+    <div className="flex h-[clamp(290px,46dvh,440px)] items-center justify-center rounded-[22px] border border-white/10 bg-night-900/70 text-sm text-ink-muted lg:h-[min(620px,calc(100dvh-210px))]">
+      3D 牌桌載入中……
+    </div>
+  );
+
+  return (
+    <div
+      className="pb-36 pt-6 md:pb-24"
+      onPointerDown={() => audioEngine.unlock()}
+      onKeyDown={() => audioEngine.unlock()}
+    >
+      <div
+        className={
+          is3D
+            ? 'mx-auto flex max-w-[480px] flex-col gap-4 px-3 sm:px-6 lg:max-w-[1200px] lg:grid lg:grid-cols-[minmax(0,1fr)_360px] lg:items-start lg:gap-5'
+            : 'mx-auto flex max-w-[480px] flex-col gap-4 px-4 sm:px-6 lg:max-w-[1020px] lg:grid lg:grid-cols-[minmax(280px,340px)_minmax(0,1fr)] lg:items-start lg:gap-5'
+        }
+      >
+        <div className="lg:col-span-2">
+          <PlayTopBar
+            roomId={session.roomId}
+            roundNo={round?.roundNo ?? 1}
+            activeViewMode={activeViewMode}
+            webglAvailable={webglAvailable}
+            onToggleViewMode={handleToggleViewMode}
+            sfxMuted={sfxMuted}
+            onToggleSfx={handleToggleSfx}
           />
         </div>
 
-        {round ? (
-          <div className="lg:col-start-2">
-            <BidStatusRow
-              round={round}
-              players={players}
-              nowMs={nowMs}
-              turnSeconds={session.turnSeconds}
-            />
-          </div>
-        ) : null}
+        {is3D && sceneSnapshot ? (
+          <>
+            {/* 3D 左側大舞台（手機居中全寬，桌機 sticky）＋ 2D 快捷骰面條 */}
+            <div className="flex flex-col gap-3 lg:col-start-1 lg:sticky lg:top-20">
+              <StageErrorBoundary onError={handleWebglFallback} fallback={null}>
+                <Suspense fallback={stageFallback}>
+                  <DiceTableCanvas
+                    snapshot={sceneSnapshot}
+                    audio={audioEngine}
+                    onPeekHoldingChange={handlePeekHoldingChange}
+                    onTogglePeekPinned={handleTogglePeekPinned}
+                    onWebglFallback={handleWebglFallback}
+                    className="h-[clamp(290px,46dvh,440px)] w-full lg:h-[min(620px,calc(100dvh-210px))]"
+                  />
+                </Suspense>
+              </StageErrorBoundary>
+              {myDiceSection}
+            </div>
 
-        <div className="lg:col-start-2">
-          <section aria-label="我的骰子" className="panel p-4">
-            <p className="text-xs font-semibold text-ink-muted">
-              我的骰子
-              {me && !me.eliminated ? `：剩 ${me.diceLeft} 顆` : ''}
-            </p>
-            {me?.eliminated ? (
-              <p className="mt-2 text-sm font-semibold text-ink-muted">已淘汰，本局觀戰等待結束。</p>
-            ) : dice && dice.length > 0 ? (
-              <div
-                className={`mt-2 flex flex-wrap gap-2 ${shaking ? 'dice-shake' : ''}`}
-                data-testid="my-dice"
-              >
-                {dice.map((value, index) => (
-                  <DiceFace key={index} value={value} size={56} />
-                ))}
-              </div>
-            ) : (
-              <p className="mt-2 text-sm text-ink-muted">等待擲骰……</p>
-            )}
-          </section>
-        </div>
-
-        {gameOver ? (
-          <div className="lg:col-start-2">
-            <GameOverCard
-              winnerId={session.winner}
-              players={players}
-              roomId={session.roomId}
-              selfId={user?.id ?? null}
-            />
-          </div>
-        ) : round && me && !me.eliminated ? (
-          <div className="lg:col-start-2">
-            {round.status === 'await_ack' ? (
-              <AckConfirmPanel
-                round={round}
+            {/* 3D 右側控制欄（360px） */}
+            <div className="flex flex-col gap-4 lg:col-start-2">
+              {round ? (
+                <BidStatusRow
+                  round={round}
+                  players={players}
+                  nowMs={nowMs}
+                  turnSeconds={session.turnSeconds}
+                />
+              ) : null}
+              {actionSection}
+              {actionNotice}
+              {revealSummary ? (
+                <RevealSummaryCard
+                  roundNo={revealSummary.roundNo}
+                  reveal={revealSummary.entries}
+                  players={players}
+                  note={revealSummary.note}
+                />
+              ) : null}
+              <PlayerStrip
                 players={players}
+                currentSeat={round?.currentSeat ?? 0}
                 selfId={user?.id ?? null}
-                nowMs={nowMs}
-                busy={busy}
-                onAck={() => void handleAck()}
               />
-            ) : (
-              <BidControls
-                round={round}
-                totalDice={totalDice}
-                myTurn={myTurn}
-                waitingName={currentActor?.displayName ?? '玩家'}
-                busy={busy}
-                onBid={(count, face) => void handleBid(count, face)}
-                onChallenge={() => void handleChallenge()}
+              <EventsPanel entries={logEntries} />
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="lg:col-start-1">
+              <PlayerStrip
+                players={players}
+                currentSeat={round?.currentSeat ?? 0}
+                selfId={user?.id ?? null}
               />
-            )}
-          </div>
-        ) : null}
+            </div>
 
-        {actionError || proxyNotice ? (
-          <div className="lg:col-start-2" data-testid="action-notice">
-            {actionError ? (
-              <p className="text-xs text-neon-pink" role="alert">
-                {actionError}
-              </p>
+            {round ? (
+              <div className="lg:col-start-2">
+                <BidStatusRow
+                  round={round}
+                  players={players}
+                  nowMs={nowMs}
+                  turnSeconds={session.turnSeconds}
+                />
+              </div>
             ) : null}
-            {proxyNotice ? (
-              <p className="text-xs text-neon-gold" role="status" data-testid="proxy-notice">
-                [!] {proxyNotice}
-              </p>
+
+            <div className="lg:col-start-2">{myDiceSection}</div>
+            {actionSection ? <div className="lg:col-start-2">{actionSection}</div> : null}
+            {actionNotice ? <div className="lg:col-start-2">{actionNotice}</div> : null}
+            {revealSummary ? (
+              <div className="lg:col-start-2">
+                <RevealSummaryCard
+                  roundNo={revealSummary.roundNo}
+                  reveal={revealSummary.entries}
+                  players={players}
+                  note={revealSummary.note}
+                />
+              </div>
             ) : null}
-          </div>
-        ) : null}
-
-        {revealSummary ? (
-          <div className="lg:col-start-2">
-            <RevealSummaryCard
-              roundNo={revealSummary.roundNo}
-              reveal={revealSummary.entries}
-              players={players}
-              note={revealSummary.note}
-            />
-          </div>
-        ) : null}
-
-        <div className="lg:col-start-2">
-          <EventsPanel entries={logEntries} />
-        </div>
+            <div className="lg:col-start-2">
+              <EventsPanel entries={logEntries} />
+            </div>
+          </>
+        )}
       </div>
 
-      {/* 開盅覆蓋：可由關閉鈕提前收起，或停留後自動關閉並留下摘要條 */}
+      {/* 開盅顯示：3D 模式採半透明底部浮動條；2D 模式維持置中對話框 */}
       {revealView ? (
         <RevealPanel
           roundNo={revealView.roundNo}
-          reveal={revealView.entries}
+          reveal={[...revealView.entries]}
           players={players}
-          note={revealView.note}
+          note={revealView.note || null}
+          is3DMode={is3D}
           onClose={closeRevealNow}
         />
       ) : null}

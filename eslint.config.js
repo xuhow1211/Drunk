@@ -13,7 +13,7 @@ export default tseslint.config(
   {
     // .worktrees 是開發用的 git worktree（內含另一份完整專案與其產物），
     // 不屬於本專案的原始碼，排除以免重複掃描。
-    ignores: ['dist', 'coverage', 'node_modules', 'src/data', '.worktrees'],
+    ignores: ['dist', 'dist-e2e-3d', 'coverage', 'node_modules', 'src/data', '.worktrees'],
   },
   {
     files: ['**/*.{ts,tsx}'],

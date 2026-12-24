@@ -373,3 +373,20 @@ body {
     bottom: 1rem;
   }
 }
+
+/**
+ * 3D 模式「預設蓋緊」時，舞台下方 2D 快捷骰面條套用的輕量霧面遮罩。
+ * 保留 DOM 與 role="img" 可存取性（供讀屏與 E2E 檢核），僅以 CSS filter 呈現隱私防偷看感；
+ * 按住偷看或常駐展開時即時退除遮罩，prefers-reduced-motion 自動降為瞬間切換。
+ */
+.dice-peek-veil {
+  transition:
+    filter 0.2s ease,
+    opacity 0.2s ease;
+}
+
+.dice-peek-veil-closed {
+  filter: blur(5px) brightness(0.68);
+  opacity: 0.72;
+}
+

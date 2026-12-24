@@ -21,19 +21,8 @@ import {
   DICE_COUNT_RANGE,
   TURN_SECONDS_RANGE,
 } from '../../lib/games/roomValidate';
+import { SEAT_COLORS } from '../../lib/games/seatColors';
 import { GAMES_LINK_BTN, GamesAuthGate } from './GamesAuthGate';
-
-/** 座位頭像的色票（依 seat 循環套用）。 */
-const SEAT_COLORS = [
-  'bg-neon-purple/70',
-  'bg-neon-cyan/70',
-  'bg-neon-pink/70',
-  'bg-neon-gold/70',
-  'bg-neon-green/70',
-  'bg-neon-purple/40',
-  'bg-neon-cyan/40',
-  'bg-neon-pink/40',
-];
 
 /** 設定摺疊面板中單一數值控制項。 */
 interface SettingControlProps {

@@ -11,18 +11,25 @@ import tailwindcss from '@tailwindcss/vite';
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   build: {
-    outDir: 'dist',
+    outDir: process.env.VITE_OUT_DIR || 'dist',
     sourcemap: false,
     rollupOptions: {
       output: {
         manualChunks(id) {
+          const normalized = id.replace(/\\/g, '/');
           if (
-            id.includes('/node_modules/react/') ||
-            id.includes('/node_modules/react-dom/') ||
-            id.includes('/node_modules/react-router-dom/') ||
-            id.includes('/node_modules/react-router/')
+            normalized.includes('/node_modules/react/') ||
+            normalized.includes('/node_modules/react-dom/') ||
+            normalized.includes('/node_modules/react-router-dom/') ||
+            normalized.includes('/node_modules/react-router/')
           ) {
             return 'vendor-react';
+          }
+          if (normalized.includes('/node_modules/three/')) {
+            return 'vendor-three';
+          }
+          if (normalized.includes('/src/lib/games/scene3d/')) {
+            return 'games-scene3d';
           }
           return undefined;
         },

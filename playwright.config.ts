@@ -98,19 +98,60 @@ export default defineConfig({
       use: { viewport: { width: 1440, height: 900 }, channel: browserChannel },
       testMatch: ['**/responsive.spec.ts'],
     },
+    {
+      name: 'games-3d-desktop',
+      use: {
+        baseURL: `http://127.0.0.1:${Number(process.env.E2E_3D_PORT ?? 4174)}`,
+        viewport: { width: 1440, height: 900 },
+        channel: browserChannel,
+        launchOptions: {
+          args: [
+            '--enable-unsafe-swiftshader',
+            '--use-gl=angle',
+            '--use-angle=swiftshader',
+            '--ignore-gpu-blocklist',
+          ],
+        },
+      },
+      testMatch: ['**/games-3d.spec.ts'],
+    },
+    {
+      name: 'games-3d-mobile',
+      use: {
+        baseURL: `http://127.0.0.1:${Number(process.env.E2E_3D_PORT ?? 4174)}`,
+        viewport: { width: 375, height: 812 },
+        channel: browserChannel,
+        launchOptions: {
+          args: [
+            '--enable-unsafe-swiftshader',
+            '--use-gl=angle',
+            '--use-angle=swiftshader',
+            '--ignore-gpu-blocklist',
+          ],
+        },
+      },
+      testMatch: ['**/games-3d.spec.ts'],
+    },
   ],
-  webServer: {
-    // --strictPort：埠位被占用時直接失敗，不要默默改用其他埠位。
-    // 否則測試會一直等著 baseURL 對應的埠位，最後以逾時收場，
-    // 真正的錯誤（埠位衝突）反而被掩蓋。
-    command: `npm run build && npm run preview -- --port ${PORT} --strictPort --host 127.0.0.1`,
-    url: baseURL,
-    // 不重用既有伺服器：殘留的 preview 可能指向已被刪除的建置目錄，
-    // 對著這樣的頁面執行測試只會得到莫名其妙的失敗。
-    // 每次都起新的伺服器，代價是重建置一次（約 30 秒），换来結果可靠。
-    reuseExistingServer: false,
-    timeout: 180_000,
-    stdout: 'ignore',
-    stderr: 'pipe',
-  },
+  webServer: [
+    {
+      // --strictPort：埠位被占用時直接失敗，不要默默改用其他埠位。
+      command: `npm run build && npm run preview -- --port ${PORT} --strictPort --host 127.0.0.1`,
+      url: baseURL,
+      reuseExistingServer: false,
+      timeout: 180_000,
+      stdout: 'ignore',
+      stderr: 'pipe',
+    },
+    {
+      // 3D 離線模擬專用建置：先等主伺服器就緒（確保 build:data 已完成、不重複寫檔競態），
+      // 再以虛擬 Supabase 設定獨立輸出至 dist-e2e-3d/，不污染正式 dist/。
+      command: `node -e "const u='${baseURL}';(async()=>{for(let i=0;i<180;i++){try{const r=await fetch(u);if(r.ok)return}catch{}await new Promise(s=>setTimeout(s,500))}process.exit(1)})()" && VITE_OUT_DIR=dist-e2e-3d VITE_SUPABASE_URL=https://mock-dice.supabase.co VITE_SUPABASE_ANON_KEY=mock-anon-key npx vite build && VITE_OUT_DIR=dist-e2e-3d npm run preview -- --port ${Number(process.env.E2E_3D_PORT ?? 4174)} --strictPort --host 127.0.0.1`,
+      url: `http://127.0.0.1:${Number(process.env.E2E_3D_PORT ?? 4174)}`,
+      reuseExistingServer: false,
+      timeout: 180_000,
+      stdout: 'ignore',
+      stderr: 'pipe',
+    },
+  ],
 });
