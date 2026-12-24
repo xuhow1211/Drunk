@@ -8,7 +8,7 @@
  * - 桌心暗金徽章與「1 = WILD」刻紋（透明底，防止 Z-fighting）
  * - 荔枝紋消光皮革骰盅外殼（128×128 Bump）
  * - 深酒紅 / 暗紫絨布骰盅內襯（128×128 Albedo / Bump）
- * - 6 面高對比導角骰面（128×128 Albedo / Bump / Emissive，1 點琥珀金環＋桃紅核心）
+ * - 6 面高對比導角骰面（256×256 Albedo / Bump / Emissive，1 點琥珀金環＋桃紅核心）
  * - 假接觸陰影圓片、空間浮塵光點、「萬用」琥珀金微標與動態喊牌/座位銘牌貼圖
  */
 import {
@@ -45,7 +45,7 @@ export interface ProceduralTextureBundle {
   dispose(): void;
 }
 
-/** 128px 骰面點位分布（與 GamePlayPage 2D SVG 一致，清晰易讀）。 */
+/** 256px 骰面點位分布（與 GamePlayPage 2D SVG 一致，特寫下銳利易讀）。 */
 const PIP_LAYOUT: Record<DieFace, ReadonlyArray<readonly [number, number]>> = {
   1: [[0.5, 0.5]],
   2: [
@@ -386,9 +386,10 @@ function createVelvetTextures(): { velvetMap: CanvasTexture; velvetBumpMap: Canv
   };
 }
 
-/** 繪製單一骰面貼圖組（128×128，高對比微凹點＋1 點金紅萬用工藝）。 */
+/** 繪製單一骰面貼圖組（256×256，高對比微凹點＋1 點金紅萬用工藝）。 */
 function createDieFaceTextureSet(face: DieFace): DieFaceTextureSet {
-  const size = 128;
+  const size = 256;
+  const s = size / 128;
   const [albedoCanvas, aCtx] = createCanvas(size, size);
   const [bumpCanvas, bCtx] = createCanvas(size, size);
   const [emissiveCanvas, eCtx] = createCanvas(size, size);
@@ -401,8 +402,8 @@ function createDieFaceTextureSet(face: DieFace): DieFaceTextureSet {
   aCtx.fillRect(0, 0, size, size);
 
   aCtx.strokeStyle = 'rgba(139, 123, 216, 0.28)';
-  aCtx.lineWidth = 3;
-  aCtx.strokeRect(5, 5, size - 10, size - 10);
+  aCtx.lineWidth = 3 * s;
+  aCtx.strokeRect(5 * s, 5 * s, size - 10 * s, size - 10 * s);
 
   bCtx.fillStyle = '#e5e5e5';
   bCtx.fillRect(0, 0, size, size);
@@ -416,15 +417,15 @@ function createDieFaceTextureSet(face: DieFace): DieFaceTextureSet {
     const cy = ny * size;
 
     if (face === 1) {
-      const outerR = 24;
-      const innerR = 13;
+      const outerR = 24 * s;
+      const innerR = 13 * s;
 
       aCtx.fillStyle = 'rgba(65, 32, 10, 0.24)';
       aCtx.beginPath();
-      aCtx.arc(cx, cy - 1, outerR + 2, 0, Math.PI * 2);
+      aCtx.arc(cx, cy - 1 * s, outerR + 2 * s, 0, Math.PI * 2);
       aCtx.fill();
 
-      const ringGrad = aCtx.createRadialGradient(cx, cy - 2, innerR - 2, cx, cy, outerR);
+      const ringGrad = aCtx.createRadialGradient(cx, cy - 2 * s, innerR - 2 * s, cx, cy, outerR);
       ringGrad.addColorStop(0, '#fde68a');
       ringGrad.addColorStop(0.55, '#fbbf24');
       ringGrad.addColorStop(1, '#b45309');
@@ -433,7 +434,7 @@ function createDieFaceTextureSet(face: DieFace): DieFaceTextureSet {
       aCtx.arc(cx, cy, outerR, 0, Math.PI * 2);
       aCtx.fill();
 
-      const coreGrad = aCtx.createRadialGradient(cx - 2.5, cy - 3.5, 1.5, cx, cy, innerR);
+      const coreGrad = aCtx.createRadialGradient(cx - 2.5 * s, cy - 3.5 * s, 1.5 * s, cx, cy, innerR);
       coreGrad.addColorStop(0, '#fda4af');
       coreGrad.addColorStop(0.55, '#fb7185');
       coreGrad.addColorStop(1, '#9f1239');
@@ -442,46 +443,46 @@ function createDieFaceTextureSet(face: DieFace): DieFaceTextureSet {
       aCtx.arc(cx, cy, innerR, 0, Math.PI * 2);
       aCtx.fill();
 
-      const bGrad = bCtx.createRadialGradient(cx, cy, 2, cx, cy, outerR + 1);
+      const bGrad = bCtx.createRadialGradient(cx, cy, 2 * s, cx, cy, outerR + 1 * s);
       bGrad.addColorStop(0, '#222222');
       bGrad.addColorStop(0.6, '#505050');
       bGrad.addColorStop(1, '#e5e5e5');
       bCtx.fillStyle = bGrad;
       bCtx.beginPath();
-      bCtx.arc(cx, cy, outerR + 1, 0, Math.PI * 2);
+      bCtx.arc(cx, cy, outerR + 1 * s, 0, Math.PI * 2);
       bCtx.fill();
 
-      const eGrad = eCtx.createRadialGradient(cx, cy, 2, cx, cy, outerR + 3);
+      const eGrad = eCtx.createRadialGradient(cx, cy, 2 * s, cx, cy, outerR + 3 * s);
       eGrad.addColorStop(0, '#fb7185');
       eGrad.addColorStop(0.65, '#fbbf24');
       eGrad.addColorStop(1, '#111111');
       eCtx.fillStyle = eGrad;
       eCtx.beginPath();
-      eCtx.arc(cx, cy, outerR + 3, 0, Math.PI * 2);
+      eCtx.arc(cx, cy, outerR + 3 * s, 0, Math.PI * 2);
       eCtx.fill();
     } else {
-      const r = face === 6 ? 10.5 : 11.5;
-      aCtx.fillStyle = 'rgba(36, 23, 68, 0.25)';
+      const r = (face === 6 ? 11.2 : 12.2) * s;
+      aCtx.fillStyle = 'rgba(25, 14, 54, 0.28)';
       aCtx.beginPath();
-      aCtx.arc(cx, cy - 1, r + 1.5, 0, Math.PI * 2);
+      aCtx.arc(cx, cy - 1 * s, r + 1.5 * s, 0, Math.PI * 2);
       aCtx.fill();
 
-      const pipGrad = aCtx.createRadialGradient(cx + 1.5, cy + 2, 1, cx, cy, r);
-      pipGrad.addColorStop(0, '#3a256e');
-      pipGrad.addColorStop(0.7, '#241744');
-      pipGrad.addColorStop(1, '#140c29');
+      const pipGrad = aCtx.createRadialGradient(cx + 1.5 * s, cy + 2 * s, 1 * s, cx, cy, r);
+      pipGrad.addColorStop(0, '#2d1b59');
+      pipGrad.addColorStop(0.7, '#190e36');
+      pipGrad.addColorStop(1, '#0b0618');
       aCtx.fillStyle = pipGrad;
       aCtx.beginPath();
       aCtx.arc(cx, cy, r, 0, Math.PI * 2);
       aCtx.fill();
 
-      const bGrad = bCtx.createRadialGradient(cx, cy, 1, cx, cy, r + 1);
+      const bGrad = bCtx.createRadialGradient(cx, cy, 1 * s, cx, cy, r + 1 * s);
       bGrad.addColorStop(0, '#1e1e1e');
       bGrad.addColorStop(0.75, '#464646');
       bGrad.addColorStop(1, '#e5e5e5');
       bCtx.fillStyle = bGrad;
       bCtx.beginPath();
-      bCtx.arc(cx, cy, r + 1, 0, Math.PI * 2);
+      bCtx.arc(cx, cy, r + 1 * s, 0, Math.PI * 2);
       bCtx.fill();
 
       eCtx.fillStyle = '#404040';

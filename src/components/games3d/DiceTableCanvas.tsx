@@ -228,11 +228,20 @@ export default function DiceTableCanvas(props: DiceTableCanvasProps) {
       {snapshot.reveal && scanProgress ? (
         <div
           aria-live="polite"
-          className="pointer-events-none absolute left-1/2 top-3 -translate-x-1/2 rounded-full border border-neon-cyan/50 bg-night-900/80 px-4 py-1.5 text-xs font-bold text-ink shadow-[0_6px_20px_rgba(0,0,0,0.45)] backdrop-blur-sm"
+          className="pointer-events-none absolute left-1/2 top-3 flex max-w-[calc(100%-1.5rem)] -translate-x-1/2 flex-wrap items-center justify-center gap-x-2 gap-y-0.5 rounded-full border border-neon-cyan/50 bg-night-900/80 px-4 py-1.5 text-center text-xs font-bold text-ink shadow-[0_6px_20px_rgba(0,0,0,0.45)] backdrop-blur-sm"
         >
-          命中 <span className="font-display text-base text-neon-cyan tabular-nums">{scanProgress.matchedSoFar}</span> 顆
+          {scanProgress.focusPlayerName ? (
+            <span className="whitespace-nowrap text-neon-gold">{scanProgress.focusPlayerName}</span>
+          ) : null}
+          <span className="whitespace-nowrap">
+            命中{' '}
+            <span className="font-display text-base text-neon-cyan tabular-nums">
+              {scanProgress.matchedSoFar}
+            </span>{' '}
+            顆
+          </span>
           {scanProgress.bidCount !== null && scanProgress.bidFace !== null ? (
-            <span className="ml-2 text-ink-muted">
+            <span className="whitespace-nowrap text-ink-muted">
               （喊 {scanProgress.bidCount} 個 {scanProgress.bidFace} 點）
             </span>
           ) : null}

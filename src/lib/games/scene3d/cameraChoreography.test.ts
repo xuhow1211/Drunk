@@ -5,6 +5,9 @@ import { describe, expect, it } from 'vitest';
 import type { SceneChoreographyState } from './types';
 import {
   clampSafeDragOffset,
+  CLOSE_UP_FOV,
+  CLOSE_UP_FRAME_HALF_EXTENT,
+  computeCloseUpDistance,
   dampCameraPose,
   getTargetCameraPose,
   MAX_CAMERA_DT_SEC,
@@ -348,6 +351,102 @@ describe('getTargetCameraPose：6 狀態姿態、直橫自適應與 reducedMotio
     });
     expect(openOver).toEqual(openFull);
     expect(openNan).toEqual(idle0);
+  });
+
+  it('PEEK_OPEN 滿開特寫鎖定本地骰盅，桌機與直向手機皆近距清晰且不裁切骰子', () => {
+    for (const aspect of [16 / 9, 375 / 400, 9 / 16]) {
+      const pose = getTargetCameraPose({
+        state: 'PEEK_OPEN',
+        aspect,
+        peekAmount: 1,
+        selfSeatPos: { x: 0, z: 1.9 },
+        reducedMotion: false,
+      });
+      const expectedDist = computeCloseUpDistance(aspect);
+      const halfFovRad = ((pose.fov * Math.PI) / 180) / 2;
+      const halfHeight = expectedDist * Math.tan(halfFovRad);
+      const halfWidth = visibleHalfWidthAtLookAt(pose, aspect);
+
+      expect(pose.lookAt.x).toBeCloseTo(0, 5);
+      expect(pose.lookAt.z).toBeCloseTo(1.9, 5);
+      expect(pose.fov).toBeCloseTo(CLOSE_UP_FOV, 5);
+      expect(measureDistance(pose)).toBeCloseTo(expectedDist, 5);
+      expect(measureElevationDeg(pose)).toBeCloseTo(58, 5);
+      // 完整框住骰盅半寬，同時維持緊湊特寫距離
+      expect(halfWidth).toBeGreaterThanOrEqual(CLOSE_UP_FRAME_HALF_EXTENT - 1e-6);
+      expect(halfHeight).toBeGreaterThanOrEqual(CLOSE_UP_FRAME_HALF_EXTENT - 1e-6);
+    }
+
+    // 桌機與 375px 手機舞台皆大幅拉近（< 2.2 世界單位）
+    const desktop = getTargetCameraPose({
+      state: 'PEEK_OPEN',
+      aspect: 16 / 9,
+      peekAmount: 1,
+      reducedMotion: false,
+    });
+    const mobile = getTargetCameraPose({
+      state: 'PEEK_OPEN',
+      aspect: 375 / 400,
+      peekAmount: 1,
+      reducedMotion: false,
+    });
+    expect(measureDistance(desktop)).toBeLessThan(2.2);
+    expect(measureDistance(mobile)).toBeLessThan(2.2);
+
+    // 支援自訂自我座位座標
+    const custom = getTargetCameraPose({
+      state: 'PEEK_OPEN',
+      aspect: 16 / 9,
+      peekAmount: 1,
+      selfSeatPos: { x: 0.4, z: 1.75 },
+      reducedMotion: false,
+    });
+    expect(custom.lookAt.x).toBeCloseTo(0.4, 5);
+    expect(custom.lookAt.z).toBeCloseTo(1.75, 5);
+  });
+
+  it('REVEAL_ALL 傳入 focusSeatPos 時切至近距俯視特寫並維持安全偏航，無效座標回退總覽', () => {
+    const overview = getTargetCameraPose({
+      state: 'REVEAL_ALL',
+      aspect: 16 / 9,
+      peekAmount: 0,
+      reducedMotion: false,
+    });
+    const seats = [
+      { x: 0, z: 1.9 },
+      { x: 0, z: -1.9 },
+      { x: 2.4, z: 0 },
+      { x: -2.4, z: 0 },
+    ];
+    for (const seat of seats) {
+      const focused = getTargetCameraPose({
+        state: 'REVEAL_ALL',
+        aspect: 16 / 9,
+        peekAmount: 0,
+        focusSeatPos: seat,
+        reducedMotion: false,
+      });
+      const dx = focused.position.x - focused.lookAt.x;
+      const dz = focused.position.z - focused.lookAt.z;
+      const yawDeg = (Math.atan2(dx, dz) * 180) / Math.PI;
+
+      expect(focused.lookAt.x).toBeCloseTo(seat.x, 5);
+      expect(focused.lookAt.z).toBeCloseTo(seat.z, 5);
+      expect(measureDistance(focused)).toBeLessThan(measureDistance(overview) * 0.35);
+      expect(measureElevationDeg(focused)).toBeCloseTo(66, 5);
+      expect(Math.abs(yawDeg)).toBeLessThanOrEqual(24.001);
+      expect(focused.position.y).toBeGreaterThan(0);
+    }
+
+    const fallback = getTargetCameraPose({
+      state: 'REVEAL_ALL',
+      aspect: 16 / 9,
+      peekAmount: 0,
+      focusSeatPos: { x: Number.NaN, z: 0 },
+      reducedMotion: false,
+    });
+    expect(fallback).toEqual(overview);
+    expect(measureElevationDeg(fallback)).toBeCloseTo(58, 5);
   });
 
   it('SHAKE_SLAM 在 0..0.08s 內有有界微震；逾時、負值或 reducedMotion 時微震歸零', () => {

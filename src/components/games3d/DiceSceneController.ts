@@ -66,6 +66,7 @@ export interface RevealScanProgress {
   readonly totalMatched: number;
   readonly bidCount: number | null;
   readonly bidFace: number | null;
+  readonly focusPlayerName?: string | null;
 }
 
 /** 控制器建構參數。 */
@@ -90,8 +91,18 @@ const SHAKE_PHASE_SEC = 0.62;
 const BID_PULSE_SEC = 0.78;
 const REVEAL_DIM_END = 0.35;
 const REVEAL_LIFT_END = 0.95;
-const REVEAL_SCAN_END = 1.8;
-const REVEAL_SHATTER_TIME = 1.85;
+/** 逐席特寫巡視起點（第一席提早 0.25s 開始移鏡，抬盅結束時正好到位）。 */
+const REVEAL_TOUR_START = REVEAL_LIFT_END;
+const REVEAL_TOUR_LEAD_SEC = 0.25;
+/** 每席特寫停留時間（鏡頭約 0.3s 到位後留 ~0.6s 讀點數）。 */
+const REVEAL_TOUR_PER_SEAT_SEC = 0.95;
+/** 鏡頭抵達後才點亮該席命中高光，確保玩家看得到「亮起」瞬間。 */
+const REVEAL_TOUR_HIGHLIGHT_DELAY_SEC = 0.3;
+/** 巡視完成後特寫輸家席位的時間與裂解觸發點。 */
+const REVEAL_LOSER_FOCUS_SEC = 1.4;
+const REVEAL_LOSER_SHATTER_DELAY_SEC = 0.45;
+/** 減少動態效果模式直接跳到時間軸終點（無巡視、無裂解延遲）。 */
+const REVEAL_REDUCED_MOTION_ELAPSED = 999;
 const REVEAL_STAGGER_SEC = 0.09;
 const REVEAL_STAGGER_CAP_SEC = 0.54;
 const IDLE_FRAME_INTERVAL_MS = 50; // ~20fps 輕微呼吸省電
@@ -149,6 +160,11 @@ export class DiceSceneController {
   private revealShatterPlayed = false;
   private revealHitsPlayed = 0;
   private lastEmittedMatched = -1;
+  private lastEmittedFocusName: string | null = null;
+  /** 使用者於開盅期間手動拖曳後即停止自動巡視，改回自由總覽。 */
+  private revealTourCancelled = false;
+  /** 鏡頭阻尼或掀盅動畫尚未收斂，期間維持 60fps 更新。 */
+  private cameraMoving = false;
 
   private victoryFanfarePlayed = false;
   private lastCountdownTickSec = -1;
@@ -202,7 +218,7 @@ export class DiceSceneController {
     scene.add(this.shatterFx.group);
 
     // 全場固定單一偷看補光（總 PointLight 數永遠固定為 3，避免著色器隨人數重編）
-    this.localPeekLight = new PointLight('#fef3c7', 0, 1.8, 1.5);
+    this.localPeekLight = new PointLight('#fef3c7', 0, 3.2, 1.5);
     this.localPeekLight.position.set(0, 0.36, 1.9);
     scene.add(this.localPeekLight);
 
@@ -253,11 +269,13 @@ export class DiceSceneController {
     const revealKey = next.reveal ? `${next.reveal.roundNo}:${next.reveal.note}` : '';
     if (revealKey && revealKey !== this.lastRevealKey) {
       this.lastRevealKey = revealKey;
-      this.revealElapsedSec = next.reducedMotion ? REVEAL_SHATTER_TIME + 0.5 : 0;
+      this.revealElapsedSec = next.reducedMotion ? REVEAL_REDUCED_MOTION_ELAPSED : 0;
+      this.revealTourCancelled = false;
       this.revealCupLiftSoundPlayed = false;
       this.revealShatterPlayed = false;
       this.revealHitsPlayed = 0;
       this.lastEmittedMatched = -1;
+      this.lastEmittedFocusName = null;
       this.dragOffset = { yawOffset: 0, pitchOffset: 0 };
 
       const challenger =
@@ -279,12 +297,14 @@ export class DiceSceneController {
           totalMatched: this.currentRevealAnalysis.totalMatched,
           bidCount: next.reveal.bidCount,
           bidFace: next.reveal.bidFace,
+          focusPlayerName: null,
         });
       }
     } else if (!revealKey && this.lastRevealKey) {
       this.lastRevealKey = '';
       this.currentRevealAnalysis = null;
       this.lastEmittedMatched = -1;
+      this.lastEmittedFocusName = null;
       this.onRevealScanUpdate?.(null);
     }
 
@@ -326,11 +346,47 @@ export class DiceSceneController {
 
   /** 開盅檢視期手動拖曳相機偏移。 */
   addDragOffset(deltaYawRad: number, deltaPitchRad: number): void {
+    if (this.snapshot?.reveal) {
+      this.revealTourCancelled = true;
+    }
     this.dragOffset = clampSafeDragOffset({
       yawOffset: this.dragOffset.yawOffset + deltaYawRad,
       pitchOffset: this.dragOffset.pitchOffset + deltaPitchRad,
     });
     this.needsRender = true;
+  }
+
+  /**
+   * 開盅時間軸：抬盅 → 逐席特寫巡視（每席 0.95s）→ 特寫輸家裂解 → 回到可拖曳總覽。
+   * `tourOrder` 為有骰子可看的席位索引（依 seatTransforms 順序，自己優先）。
+   */
+  private computeRevealTimeline(snap: DiceSceneSnapshot): {
+    readonly tourOrder: readonly number[];
+    readonly perSeatSec: number;
+    readonly tourEnd: number;
+    readonly loserIndex: number;
+    readonly shatterTime: number;
+    readonly end: number;
+  } {
+    const reveal = snap.reveal;
+    const tourOrder: number[] = [];
+    let loserIndex = -1;
+    if (reveal) {
+      const loserId = reveal.loserUserId ?? this.currentRevealAnalysis?.loserUserId ?? null;
+      for (let i = 0; i < this.seatTransforms.length; i += 1) {
+        const st = this.seatTransforms[i]!;
+        const entry = reveal.entries.find((e) => e.user_id === st.userId);
+        if (entry && entry.dice.length > 0) {
+          tourOrder.push(i);
+          if (st.userId === loserId) loserIndex = i;
+        }
+      }
+    }
+    const perSeatSec = tourOrder.length <= 4 ? REVEAL_TOUR_PER_SEAT_SEC : 0.78;
+    const tourEnd = REVEAL_TOUR_START + tourOrder.length * perSeatSec;
+    const shatterTime = tourEnd + REVEAL_LOSER_SHATTER_DELAY_SEC;
+    const end = tourEnd + (loserIndex >= 0 ? REVEAL_LOSER_FOCUS_SEC : 0.2);
+    return { tourOrder, perSeatSec, tourEnd, loserIndex, shatterTime, end };
   }
 
   /** 取得目前是否處於開盅可拖曳檢視狀態。 */
@@ -480,10 +536,12 @@ export class DiceSceneController {
           ? Math.max(0, (Date.parse(snap.deadlineAt) - snap.nowMs) / 1000)
           : 0;
 
+      const revealTimeline = snap.reveal ? this.computeRevealTimeline(snap) : null;
       const hasActiveMotion =
         this.shakeTimerSec >= 0 ||
         this.bidPulseTimerSec >= 0 ||
-        Boolean(snap.reveal && this.revealElapsedSec < REVEAL_SHATTER_TIME + 1.0) ||
+        this.cameraMoving ||
+        Boolean(snap.reveal && revealTimeline && this.revealElapsedSec < revealTimeline.end + 1.0) ||
         Boolean(snap.winnerUserId && !snap.reducedMotion) ||
         (snap.roundStatus === 'bidding' && secondsLeft <= 5 && secondsLeft > 0) ||
         this.needsRender;
@@ -546,7 +604,7 @@ export class DiceSceneController {
         : snap.peekPinned
           ? 1
           : snap.peekHolding
-            ? Math.max(0.88, this.swipePeekAmount)
+            ? Math.max(0.96, this.swipePeekAmount)
             : this.swipePeekAmount;
 
     if (snap.reducedMotion) {
@@ -563,10 +621,12 @@ export class DiceSceneController {
     }
     this.wasPeekOpen = peekOpenNow;
 
-    // --- 4. 開盅大戲時間軸 ---
+    // --- 4. 開盅大戲時間軸與逐席特寫巡視 ---
     const hasReveal = Boolean(snap.reveal);
+    const revealTimeline = hasReveal ? this.computeRevealTimeline(snap) : null;
     let scanProgress: number | null = null;
-    if (hasReveal && snap.reveal) {
+    let focusSeatTransform: SeatTransform | null = null;
+    if (hasReveal && snap.reveal && revealTimeline) {
       if (!snap.reducedMotion) {
         this.revealElapsedSec += dtSec;
       }
@@ -574,11 +634,35 @@ export class DiceSceneController {
         this.revealCupLiftSoundPlayed = true;
         this.audio.playCupLift(snap.reducedMotion);
       }
-      if (this.revealElapsedSec >= REVEAL_LIFT_END && this.revealElapsedSec <= REVEAL_SCAN_END) {
+      if (
+        revealTimeline.tourEnd > REVEAL_TOUR_START &&
+        this.revealElapsedSec >= REVEAL_TOUR_START &&
+        this.revealElapsedSec <= revealTimeline.tourEnd
+      ) {
         scanProgress =
-          (this.revealElapsedSec - REVEAL_LIFT_END) / (REVEAL_SCAN_END - REVEAL_LIFT_END);
-      } else if (this.revealElapsedSec > REVEAL_SCAN_END) {
-        scanProgress = 1;
+          (this.revealElapsedSec - REVEAL_TOUR_START) /
+          (revealTimeline.tourEnd - REVEAL_TOUR_START);
+      }
+      if (!snap.reducedMotion && !this.revealTourCancelled && revealTimeline.tourOrder.length > 0) {
+        if (
+          this.revealElapsedSec >= REVEAL_TOUR_START - REVEAL_TOUR_LEAD_SEC &&
+          this.revealElapsedSec < revealTimeline.tourEnd
+        ) {
+          const tourIdx = Math.max(
+            0,
+            Math.min(
+              revealTimeline.tourOrder.length - 1,
+              Math.floor((this.revealElapsedSec - REVEAL_TOUR_START) / revealTimeline.perSeatSec),
+            ),
+          );
+          focusSeatTransform = this.seatTransforms[revealTimeline.tourOrder[tourIdx]!] ?? null;
+        } else if (
+          this.revealElapsedSec >= revealTimeline.tourEnd &&
+          this.revealElapsedSec < revealTimeline.end &&
+          revealTimeline.loserIndex >= 0
+        ) {
+          focusSeatTransform = this.seatTransforms[revealTimeline.loserIndex] ?? null;
+        }
       }
     }
 
@@ -610,6 +694,7 @@ export class DiceSceneController {
     const bidTransform = snap.bidUser
       ? this.seatTransforms.find((s) => s.userId === snap.bidUser) ?? null
       : null;
+    const selfTransform = this.seatTransforms.find((s) => s.isSelf) ?? null;
 
     const targetPose = getTargetCameraPose({
       state: choreographyState,
@@ -617,6 +702,8 @@ export class DiceSceneController {
       peekAmount: this.peekAmount,
       bidSeatPos: bidTransform ? { x: bidTransform.x, z: bidTransform.z } : null,
       winnerSeatPos: winnerTransform ? { x: winnerTransform.x, z: winnerTransform.z } : null,
+      selfSeatPos: selfTransform ? { x: selfTransform.x, z: selfTransform.z } : null,
+      focusSeatPos: focusSeatTransform ? { x: focusSeatTransform.x, z: focusSeatTransform.z } : null,
       dragOffset: this.dragOffset,
       orbitAngleRad: this.orbitAngleRad,
       shakeElapsedSec: shakeElapsedAfterSlam,
@@ -629,6 +716,16 @@ export class DiceSceneController {
       dtSec,
       snap.reducedMotion,
     );
+    this.cameraMoving =
+      !snap.reducedMotion &&
+      (Math.abs(targetPeek - this.peekAmount) > 0.002 ||
+        Math.abs(this.currentCameraPose.position.x - targetPose.position.x) > 0.003 ||
+        Math.abs(this.currentCameraPose.position.y - targetPose.position.y) > 0.003 ||
+        Math.abs(this.currentCameraPose.position.z - targetPose.position.z) > 0.003 ||
+        Math.abs(this.currentCameraPose.lookAt.x - targetPose.lookAt.x) > 0.003 ||
+        Math.abs(this.currentCameraPose.lookAt.y - targetPose.lookAt.y) > 0.003 ||
+        Math.abs(this.currentCameraPose.lookAt.z - targetPose.lookAt.z) > 0.003 ||
+        Math.abs(this.currentCameraPose.fov - targetPose.fov) > 0.003);
     this.applyCameraPose(this.currentCameraPose);
 
     // --- 7. 更新酒吧桌與燈光特效 ---
@@ -647,22 +744,33 @@ export class DiceSceneController {
       isGameOver: Boolean(snap.winnerUserId),
       spotlightTarget: winnerTransform
         ? { x: winnerTransform.x, z: winnerTransform.z }
-        : activeTransform
-          ? { x: activeTransform.x, z: activeTransform.z }
-          : null,
-      scanProgress: hasReveal && this.revealElapsedSec <= REVEAL_SCAN_END ? scanProgress : null,
+        : focusSeatTransform
+          ? { x: focusSeatTransform.x, z: focusSeatTransform.z }
+          : activeTransform
+            ? { x: activeTransform.x, z: activeTransform.z }
+            : null,
+      scanProgress,
       reducedMotion: snap.reducedMotion,
     });
 
     // --- 8. 更新各席位骰盅與骰子 ---
     let matchedCountSoFar = 0;
-    const totalRevealSeats = Math.max(1, this.seatTransforms.length);
     const analysis = this.currentRevealAnalysis;
     const revealLoserId = snap.reveal?.loserUserId ?? analysis?.loserUserId ?? null;
+    const shatterTime = revealTimeline?.shatterTime ?? REVEAL_TOUR_START;
     const triggerShatterNow =
-      hasReveal && !this.revealShatterPlayed && this.revealElapsedSec >= REVEAL_SHATTER_TIME;
+      hasReveal && !this.revealShatterPlayed && this.revealElapsedSec >= shatterTime;
 
-    this.localPeekLight.intensity = 0;
+    if (focusSeatTransform) {
+      this.localPeekLight.position.set(
+        focusSeatTransform.x + 0.3,
+        1.45,
+        focusSeatTransform.z + 0.4,
+      );
+      this.localPeekLight.intensity = 0.95;
+    } else {
+      this.localPeekLight.intensity = 0;
+    }
 
     for (let i = 0; i < this.seatTransforms.length; i += 1) {
       const st = this.seatTransforms[i]!;
@@ -670,9 +778,9 @@ export class DiceSceneController {
       const entity = this.seats.get(st.userId);
       if (!player || !entity) continue;
 
-      if (st.isSelf && !player.eliminated && this.peekAmount > 0.001) {
-        this.localPeekLight.position.set(st.x, 0.36, st.z);
-        this.localPeekLight.intensity = this.peekAmount * 2.6;
+      if (!focusSeatTransform && st.isSelf && !player.eliminated && this.peekAmount > 0.001) {
+        this.localPeekLight.position.set(st.x + 0.35, 1.35, st.z + 0.45);
+        this.localPeekLight.intensity = this.peekAmount * 0.85;
       }
 
       const isAwaitingAck = snap.roundStatus === 'await_ack' && !hasReveal;
@@ -707,6 +815,7 @@ export class DiceSceneController {
         shakeTimeSec: this.shakeTimerSec >= 0 ? this.shakeTimerSec : 0,
         elapsedSec: this.elapsedSec,
         bidCallout,
+        isCloseUp: Boolean(focusSeatTransform),
         reducedMotion: snap.reducedMotion,
       });
 
@@ -722,17 +831,29 @@ export class DiceSceneController {
             DEFAULT_DIE_SIZE,
             `${snap.sessionId}:${snap.reveal.roundNo}:${st.userId}`,
           );
-          const scanWindowStart =
-            REVEAL_LIFT_END + (i / totalRevealSeats) * (REVEAL_SCAN_END - REVEAL_LIFT_END) * 0.72;
-          const seatHighlightAlpha = snap.reducedMotion
-            ? 1
-            : Math.max(0, Math.min(1, (this.revealElapsedSec - scanWindowStart) / 0.25));
+          const tourRank = revealTimeline ? revealTimeline.tourOrder.indexOf(i) : -1;
+          const seatHighlightAlpha =
+            snap.reducedMotion || this.revealTourCancelled
+              ? 1
+              : tourRank >= 0
+                ? Math.max(
+                    0,
+                    Math.min(
+                      1,
+                      (this.revealElapsedSec -
+                        (REVEAL_TOUR_START +
+                          tourRank * revealTimeline!.perSeatSec +
+                          REVEAL_TOUR_HIGHLIGHT_DELAY_SEC)) /
+                        0.25,
+                    ),
+                  )
+                : 0;
 
           for (let d = 0; d < poses.length; d += 1) {
             const pose = poses[d]!;
             const visual = seatSummary?.dice[d] ?? null;
             const isLoserLostDie =
-              this.revealElapsedSec >= REVEAL_SHATTER_TIME &&
+              this.revealElapsedSec >= shatterTime &&
               revealLoserId === st.userId &&
               d === poses.length - 1;
 
@@ -778,9 +899,9 @@ export class DiceSceneController {
       entity.diceGroup.setDice(dieConfigs, this.elapsedSec, snap.reducedMotion);
     }
 
-    // 觸發開盅掃描音效與即時跳字更新
+    // 觸發開盅掃描音效與即時跳字／焦點玩家更新
     if (hasReveal && snap.reveal && analysis) {
-      if (matchedCountSoFar > this.revealHitsPlayed && this.revealElapsedSec >= REVEAL_LIFT_END) {
+      if (matchedCountSoFar > this.revealHitsPlayed && this.revealElapsedSec >= REVEAL_TOUR_START) {
         this.audio.playRevealHit(
           this.revealHitsPlayed,
           snap.reveal.bidFace !== 1 && matchedCountSoFar > 0,
@@ -788,13 +909,23 @@ export class DiceSceneController {
         );
         this.revealHitsPlayed = matchedCountSoFar;
       }
-      if (matchedCountSoFar !== this.lastEmittedMatched) {
+      const focusPlayerName = focusSeatTransform
+        ? focusSeatTransform.isSelf
+          ? `${focusSeatTransform.displayName}（你）`
+          : focusSeatTransform.displayName
+        : null;
+      if (
+        matchedCountSoFar !== this.lastEmittedMatched ||
+        focusPlayerName !== this.lastEmittedFocusName
+      ) {
         this.lastEmittedMatched = matchedCountSoFar;
+        this.lastEmittedFocusName = focusPlayerName;
         this.onRevealScanUpdate?.({
           matchedSoFar: matchedCountSoFar,
           totalMatched: analysis.totalMatched,
           bidCount: snap.reveal.bidCount,
           bidFace: snap.reveal.bidFace,
+          focusPlayerName,
         });
       }
     }

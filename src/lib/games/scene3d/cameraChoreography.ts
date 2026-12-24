@@ -76,10 +76,27 @@ const PEEK_IDLE_BASE_DIST = 7.8;
 const PEEK_IDLE_ELEVATION_RAD = 38 * DEG_TO_RAD;
 const PEEK_IDLE_BASE_FOV = 44;
 
-const PEEK_OPEN_LOOK_AT: Vec3Tuple = { x: 0, y: 0.1, z: 0.85 };
-const PEEK_OPEN_BASE_DIST = 6.0;
-const PEEK_OPEN_ELEVATION_RAD = 44 * DEG_TO_RAD;
-const PEEK_OPEN_BASE_FOV = 42;
+/** 本地玩家 6 點鐘骰盅預設世界座標（未傳入 `selfSeatPos` 時使用）。 */
+const DEFAULT_SELF_SEAT_POS = { x: 0, z: 1.9 } as const;
+
+/** 特寫鏡頭注視高度（盅內骰子頂面附近）。 */
+const CLOSE_UP_LOOK_AT_Y = 0.1;
+/** 特寫鏡頭固定垂直視場角（不做直向 FOV 放大，避免骰子變小）。 */
+export const CLOSE_UP_FOV = 40;
+/** 特寫需完整框入的骰盅半寬（盅內半徑 0.38 + 骰子與邊緣餘裕）。 */
+export const CLOSE_UP_FRAME_HALF_EXTENT = 0.54;
+/** 特寫相機距離夾限（避免穿入骰盅或在極窄螢幕過遠）。 */
+const CLOSE_UP_MIN_DIST = 1.35;
+const CLOSE_UP_MAX_DIST = 3.6;
+
+/** 本地偷看特寫仰角（由玩家側斜上方看入後傾的盅口）。 */
+const PEEK_OPEN_ELEVATION_RAD = 58 * DEG_TO_RAD;
+/** 開盅逐席巡視特寫仰角（接近俯視，骰子頂面點數最清楚）。 */
+const REVEAL_FOCUS_ELEVATION_RAD = 66 * DEG_TO_RAD;
+/** 開盅巡視時相機朝左右席位方向的最大偏航（輕微環繞，不翻轉到桌子對面）。 */
+const REVEAL_FOCUS_MAX_YAW_RAD = 24 * DEG_TO_RAD;
+/** 座位環水平半軸（對應 seatLayout DEFAULT_SEAT_RADIUS_X）。 */
+const SEAT_RADIUS_X_REF = 2.4;
 
 const SHAKE_SLAM_LOOK_AT: Vec3Tuple = { x: 0, y: 0.22, z: 0.08 };
 const SHAKE_SLAM_BASE_DIST = 8.2;
@@ -170,6 +187,73 @@ function poseFromSpherical(
   };
 }
 
+function sanitizeSeatPos(
+  pos: { x: number; z: number } | null | undefined,
+): { x: number; z: number } | null {
+  if (pos == null || !Number.isFinite(pos.x) || !Number.isFinite(pos.z)) {
+    return null;
+  }
+  return {
+    x: clampFinite(pos.x, -TABLE_SEAT_BOUND, TABLE_SEAT_BOUND, 0),
+    z: clampFinite(pos.z, -TABLE_SEAT_BOUND, TABLE_SEAT_BOUND, 0),
+  };
+}
+
+/**
+ * 計算單一骰盅特寫距離：依視窗寬高比反推相機距離，使半寬
+ * `CLOSE_UP_FRAME_HALF_EXTENT` 的骰盅在較窄的那一軸也能完整入鏡且盡量放大。
+ */
+export function computeCloseUpDistance(aspect: number): number {
+  const safeAspect =
+    Number.isFinite(aspect) && aspect > 0
+      ? Math.min(MAX_ASPECT, Math.max(MIN_ASPECT, aspect))
+      : DEFAULT_ASPECT;
+  const tanHalf = Math.tan((CLOSE_UP_FOV * DEG_TO_RAD) / 2);
+  const narrowScale = Math.min(1, safeAspect);
+  const dist = CLOSE_UP_FRAME_HALF_EXTENT / (tanHalf * narrowScale);
+  return Math.min(CLOSE_UP_MAX_DIST, Math.max(CLOSE_UP_MIN_DIST, dist));
+}
+
+/** 對準指定席位骰盅的特寫相機姿勢。 */
+function closeUpPose(
+  seatPos: { x: number; z: number },
+  elevationRad: number,
+  azimuthRad: number,
+  aspect: number,
+): CameraPose {
+  const dist = computeCloseUpDistance(aspect);
+  const horiz = dist * Math.cos(elevationRad);
+  return {
+    position: {
+      x: normalizeZero(seatPos.x + horiz * Math.sin(azimuthRad)),
+      y: normalizeZero(CLOSE_UP_LOOK_AT_Y + dist * Math.sin(elevationRad)),
+      z: normalizeZero(seatPos.z + horiz * Math.cos(azimuthRad)),
+    },
+    lookAt: {
+      x: normalizeZero(seatPos.x),
+      y: CLOSE_UP_LOOK_AT_Y,
+      z: normalizeZero(seatPos.z),
+    },
+    fov: CLOSE_UP_FOV,
+  };
+}
+
+function lerpPose(a: CameraPose, b: CameraPose, t: number): CameraPose {
+  return {
+    position: {
+      x: normalizeZero(lerp(a.position.x, b.position.x, t)),
+      y: normalizeZero(lerp(a.position.y, b.position.y, t)),
+      z: normalizeZero(lerp(a.position.z, b.position.z, t)),
+    },
+    lookAt: {
+      x: normalizeZero(lerp(a.lookAt.x, b.lookAt.x, t)),
+      y: normalizeZero(lerp(a.lookAt.y, b.lookAt.y, t)),
+      z: normalizeZero(lerp(a.lookAt.z, b.lookAt.z, t)),
+    },
+    fov: lerp(a.fov, b.fov, t),
+  };
+}
+
 /**
  * 依回合與互動旗標解析當下應處於的 3D 舞台編排狀態。
  *
@@ -240,6 +324,11 @@ export function clampSafeDragOffset(offset: DragOffset): DragOffset {
 /**
  * 計算指定編排狀態下的目標相機姿勢（支援桌機／手機直向自適應、拖曳檢視、
  * 扣桌 80ms 微震、喊牌微偏鏡與減少動態效果模式）。
+ *
+ * - `PEEK_OPEN`：依 `peekAmount` 由總覽平滑推近到本地骰盅（`selfSeatPos`，預設 (0, 1.9)）特寫，
+ *   掀到底時骰盅填滿畫面較窄軸約 80%，點數清晰可讀。
+ * - `REVEAL_ALL`：若傳入 `focusSeatPos` 則對該席位骰子做近俯視特寫（開盅逐席巡視），
+ *   否則回到可拖曳的總覽視角。
  */
 export function getTargetCameraPose(input: {
   state: SceneChoreographyState;
@@ -247,6 +336,8 @@ export function getTargetCameraPose(input: {
   peekAmount: number;
   bidSeatPos?: { x: number; z: number } | null;
   winnerSeatPos?: { x: number; z: number } | null;
+  selfSeatPos?: { x: number; z: number } | null;
+  focusSeatPos?: { x: number; z: number } | null;
   dragOffset?: DragOffset;
   orbitAngleRad?: number;
   shakeElapsedSec?: number;
@@ -266,15 +357,19 @@ export function getTargetCameraPose(input: {
 
     case 'PEEK_OPEN': {
       const t = clamp01(input.peekAmount);
-      const lookAt: Vec3Tuple = {
-        x: lerp(PEEK_IDLE_LOOK_AT.x, PEEK_OPEN_LOOK_AT.x, t),
-        y: lerp(PEEK_IDLE_LOOK_AT.y, PEEK_OPEN_LOOK_AT.y, t),
-        z: lerp(PEEK_IDLE_LOOK_AT.z, PEEK_OPEN_LOOK_AT.z, t),
-      };
-      const baseDist = lerp(PEEK_IDLE_BASE_DIST, PEEK_OPEN_BASE_DIST, t);
-      const elevation = lerp(PEEK_IDLE_ELEVATION_RAD, PEEK_OPEN_ELEVATION_RAD, t);
-      const baseFov = lerp(PEEK_IDLE_BASE_FOV, PEEK_OPEN_BASE_FOV, t);
-      return poseFromSpherical(lookAt, baseDist, elevation, 0, baseFov, input.aspect);
+      // smoothstep：剛掀起時慢慢推近，接近全開時穩定停在特寫
+      const eased = t * t * (3 - 2 * t);
+      const idle = poseFromSpherical(
+        PEEK_IDLE_LOOK_AT,
+        PEEK_IDLE_BASE_DIST,
+        PEEK_IDLE_ELEVATION_RAD,
+        0,
+        PEEK_IDLE_BASE_FOV,
+        input.aspect,
+      );
+      const selfPos = sanitizeSeatPos(input.selfSeatPos) ?? DEFAULT_SELF_SEAT_POS;
+      const close = closeUpPose(selfPos, PEEK_OPEN_ELEVATION_RAD, 0, input.aspect);
+      return lerpPose(idle, close, eased);
     }
 
     case 'SHAKE_SLAM': {
@@ -357,6 +452,13 @@ export function getTargetCameraPose(input: {
     }
 
     case 'REVEAL_ALL': {
+      const focus = sanitizeSeatPos(input.focusSeatPos);
+      if (focus) {
+        // 相機留在桌心外側往該席看，僅輕微朝席位方向偏航，巡視過程不會翻到桌子對面
+        const azimuth =
+          clampFinite(focus.x / SEAT_RADIUS_X_REF, -1, 1, 0) * REVEAL_FOCUS_MAX_YAW_RAD;
+        return closeUpPose(focus, REVEAL_FOCUS_ELEVATION_RAD, azimuth, input.aspect);
+      }
       const safeDrag = clampSafeDragOffset(
         input.dragOffset ?? { yawOffset: 0, pitchOffset: 0 },
       );

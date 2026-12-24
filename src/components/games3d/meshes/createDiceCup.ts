@@ -63,6 +63,8 @@ export interface CupUpdateState {
   readonly elapsedSec: number;
   /** 若此玩家是目前喊牌者，帶入喊牌內容顯示氣泡；否則 null。 */
   readonly bidCallout: { readonly count: number; readonly face: number } | null;
+  /** 開盅特寫巡視期間為 true，暫時隱藏對手巨大銘牌與籌碼，退回總覽自動恢復。 */
+  readonly isCloseUp?: boolean;
   readonly reducedMotion: boolean;
 }
 
@@ -124,7 +126,7 @@ export function createSharedCupGeometries(): SharedCupGeometries {
   const stripGeo = new TorusGeometry(rOut - 0.023, 0.011, 8, 32);
   stripGeo.rotateX(Math.PI / 2);
 
-  const baseDiscGeo = new CylinderGeometry(rOut + 0.012, rOut + 0.018, 0.028, 28);
+  const baseDiscGeo = new CylinderGeometry(rOut + 0.012, rOut + 0.018, 0.028, 28, 1, true);
 
   const coasterGeo = new CylinderGeometry(0.49, 0.51, COASTER_HEIGHT, 6);
   const coasterRimGeo = new TorusGeometry(0.495, 0.012, 8, 6);
@@ -188,8 +190,8 @@ export function createDiceCupRig(
   const coasterMat = trackMat(
     new MeshPhongMaterial({
       color: new Color('#191529'),
-      specular: new Color('#5a4a78'),
-      shininess: 35,
+      specular: new Color('#2d2442'),
+      shininess: 20,
     }),
   );
   const coaster = new Mesh(shared.coasterGeo, coasterMat);
@@ -392,8 +394,9 @@ export function createDiceCupRig(
     diceAnchor,
 
     update(state: CupUpdateState) {
-      // --- 銘牌快取更新（自己銘牌放靠相機側，對手放靠桌心側） ---
+      // --- 銘牌快取更新（自己銘牌放靠相機側，對手放靠桌心側；偷看／開盅特寫時隱藏以免擋住畫面） ---
       labelSprite.position.z = state.isSelf ? -0.62 : 0.68;
+      labelSprite.visible = !state.isCloseUp && !(state.isSelf && state.peekAmount > 0.25);
       const labelKey = `${state.displayName}|${state.isSelf ? 1 : 0}`;
       if (labelKey !== lastLabelKey) {
         lastLabelKey = labelKey;
@@ -408,8 +411,8 @@ export function createDiceCupRig(
         labelMat.needsUpdate = true;
       }
 
-      // --- 喊牌氣泡快取更新 ---
-      if (state.bidCallout) {
+      // --- 喊牌氣泡快取更新（開盅抬升後隱藏以免蓋住特寫骰子） ---
+      if (state.bidCallout && state.revealLiftAmount < 0.25) {
         const bidKey = `${state.bidCallout.count}:${state.bidCallout.face}`;
         if (bidKey !== lastBidKey) {
           lastBidKey = bidKey;
@@ -434,8 +437,8 @@ export function createDiceCupRig(
       const shownChips = state.eliminated ? 0 : Math.max(0, Math.min(MAX_CHIPS, state.diceLeft));
       for (let i = 0; i < MAX_CHIPS; i += 1) {
         const chip = chips[i]!;
-        // 自己席位有 2D 快捷條與 3D 骰子，對手於前緣顯示迷你籌碼
-        chip.visible = !state.isSelf && i < shownChips;
+        // 自己席位有 2D 快捷條與 3D 骰子，對手於前緣顯示迷你籌碼（特寫巡視期間隱藏）
+        chip.visible = !state.isSelf && !state.isCloseUp && i < shownChips;
         if (chip.visible) {
           const offsetX = (i - (shownChips - 1) / 2) * 0.105;
           chip.position.x = offsetX;
@@ -499,24 +502,24 @@ export function createDiceCupRig(
         rotX = 0.14;
         cupOpacity = 0.72;
       } else if (state.revealLiftAmount > 0.001) {
-        // 開盅飛升並淡出（await_ack 已確認者降回半待機高度）
+        // 開盅飛升並完全淡出隱藏（避免特寫相機穿過殘影造成霧感）
         const lift = state.revealLiftAmount;
-        posY = COASTER_HEIGHT + lift * 1.48;
-        posZ = lift * 0.28;
-        rotX = lift * 0.22;
-        cupOpacity = Math.max(0.08, 1 - lift * 0.88);
+        posY = COASTER_HEIGHT + lift * 1.85;
+        posZ = lift * 0.34;
+        rotX = lift * 0.24;
+        cupOpacity = Math.max(0, 1 - lift * 1.05);
       } else if (state.isAwaitingAck && state.isAcked) {
         // 待確認且本人已確認：降回半待機並微亮綠環
         posY = COASTER_HEIGHT + 0.42;
         cupOpacity = 0.56;
       } else if (state.peekAmount > 0.001) {
         // 本地偷看：seatTransform 局部 +Z 朝向桌心、-Z 朝向玩家相機；
-        // 向桌心方向後傾（rotX > 0, posZ > 0）讓開口直面自己眼睛
+        // 向桌心方向後傾（rotX > 0, posZ > 0）讓開口直面自己眼睛與特寫鏡頭
         const p = state.peekAmount;
-        posY = COASTER_HEIGHT + p * 0.48;
-        posZ = p * 0.3;
-        rotX = p * 0.76;
-        cupOpacity = 1 - p * 0.16;
+        posY = COASTER_HEIGHT + p * 0.6;
+        posZ = p * 0.36;
+        rotX = p * 0.82;
+        cupOpacity = 1 - p * 0.18;
       } else if (state.shakeIntensity > 0.001) {
         // 搖骰扣桌：騰空並進行不規則 3D 甩動
         const s = state.shakeIntensity;
@@ -538,6 +541,7 @@ export function createDiceCupRig(
       bandMat.opacity = cupOpacity;
       innerMat.opacity = cupOpacity;
       baseMat.opacity = cupOpacity;
+      cupPivot.visible = cupOpacity > 0.015;
       stripMat.opacity = state.eliminated ? 0.25 : cupOpacity * 0.92 * seatColor.intensity;
 
       // 假陰影隨高度柔和變淡

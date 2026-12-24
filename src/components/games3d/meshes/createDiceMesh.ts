@@ -68,8 +68,9 @@ export interface DieShatterEffect {
 }
 
 const COLOR_WHITE = new Color('#ffffff');
-const COLOR_DIM = new Color('#737373'); // 明度 0.45 壓暗
-const COLOR_SPECULAR = new Color('#e9d5ff');
+const COLOR_DIM = new Color('#827c94'); // 去高光後壓暗未命中骰仍保留清晰點數對比
+const COLOR_SPECULAR = new Color('#4c3f6b');
+const COLOR_DIM_SPECULAR = new Color('#141020');
 const COLOR_MATCH_EMISSIVE = new Color('#22d3ee');
 const COLOR_WILD_EMISSIVE = new Color('#fbbf24');
 const COLOR_BLACK = new Color('#000000');
@@ -92,23 +93,24 @@ function buildFaceMaterialSet(
             : COLOR_BLACK.clone();
     const emissiveIntensity =
       mode === 'wild'
-        ? 1.1
+        ? 0.55
         : mode === 'match'
-          ? 0.85
+          ? 0.48
           : mode === 'normal' && face === 1
-            ? 0.35
+            ? 0.22
             : 0;
 
     return new MeshPhongMaterial({
       map: faceTex.map,
       bumpMap: faceTex.bumpMap,
       bumpScale: 0.012,
+      specularMap: faceTex.map,
       emissiveMap: faceTex.emissiveMap,
       emissive,
       emissiveIntensity,
       color: mode === 'dim' ? COLOR_DIM.clone() : COLOR_WHITE.clone(),
-      specular: COLOR_SPECULAR.clone(),
-      shininess: 85,
+      specular: mode === 'dim' ? COLOR_DIM_SPECULAR.clone() : COLOR_SPECULAR.clone(),
+      shininess: mode === 'dim' ? 12 : 28,
     });
   });
 }
@@ -166,8 +168,8 @@ export function createSeatDiceGroup(
     pivot.add(mesh);
 
     const wildSprite = new Sprite(wildMat);
-    wildSprite.scale.set(0.26, 0.104, 1);
-    wildSprite.position.set(0, DEFAULT_DIE_SIZE * 1.15, 0);
+    wildSprite.scale.set(0.16, 0.064, 1);
+    wildSprite.position.set(0, DEFAULT_DIE_SIZE * 2.2, 0);
     wildSprite.visible = false;
     wildSprite.renderOrder = 11;
     pivot.add(wildSprite);
@@ -226,8 +228,8 @@ export function createSeatDiceGroup(
         slot.wildSprite.visible = showWild;
         if (showWild) {
           slot.wildSprite.position.y =
-            DEFAULT_DIE_SIZE * 1.1 +
-            (reducedMotion ? 0 : Math.sin(elapsedSec * 4.2 + i) * 0.012);
+            DEFAULT_DIE_SIZE * 2.2 +
+            (reducedMotion ? 0 : Math.sin(elapsedSec * 4.2 + i) * 0.01);
         }
       }
     },
