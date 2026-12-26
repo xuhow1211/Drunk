@@ -32,7 +32,6 @@ function makePlayer(
     color: getPlayerNeonColor(colorIndex).hex,
     colorIndex,
     isHost: colorIndex === 0,
-    isBot: colorIndex > 0,
     isAlive: true,
     isConnected: true,
     eliminatedRound: null,

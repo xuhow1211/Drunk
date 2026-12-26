@@ -2,7 +2,7 @@
  * 推酒瓶（Bottle Push）核心模組統一匯出入口。
  *
  * 嚴格遵守 `verbatimModuleSyntax: true`，將值匯出與型別匯出清楚分離，
- * 供 M2 渲染層與 M3 介面層單點引用。
+ * 供渲染層與介面層單點引用。
  */
 
 // --- 設定常數與色票工具 ---
@@ -46,9 +46,9 @@ export {
   validateRoomCode,
 } from './rules';
 
-// --- 多人同步層 ---
+// --- 線上多人同步層（Supabase Realtime） ---
 export { GameSyncError } from './gameSync';
-export { createControllableMockGameSync, createMockGameSync } from './mockGameSync';
+export { createSupabaseGameSync, isBottlePushOnlineAvailable } from './supabaseGameSync';
 
 // --- Web Audio 合成音效引擎 ---
 export {
@@ -74,10 +74,7 @@ export type {
   LiquidTiltState,
   MatchEndSummary,
   MatchStandingEntry,
-  MockBotPushContext,
-  MockGameSyncControls,
-  MockGameSyncOptions,
-  MockRoomPhase,
+  OnlineRoomPhase,
   ParticleBudgetSpec,
   ParticleBudgetTier,
   PlayerEliminatedEvent,
@@ -92,9 +89,14 @@ export type {
   SimulateSlideOptions,
   SlideFrameSample,
   SlideSimulation,
+  SupabaseGameSyncOptions,
   SwipeSample,
   Unsubscribe,
 } from './types';
 
 export type { GameSync, GameSyncErrorCode } from './gameSync';
 export type { BottleAudio, BottleAudioOptions } from './bottleAudio';
+export type {
+  BottlePushRealtimeChannel,
+  InternalSupabaseSyncOptions,
+} from './supabaseGameSync';

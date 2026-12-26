@@ -94,8 +94,6 @@ export interface BottlePushPlayer {
   colorIndex: number;
   /** 是否為目前房主。 */
   isHost: boolean;
-  /** 是否為本機 Mock 模式的 AI 機器人。 */
-  isBot: boolean;
   /** 是否仍存活於本局比賽中（淘汰後轉為觀戰）。 */
   isAlive: boolean;
   /** 目前連線狀態。 */
@@ -112,8 +110,6 @@ export interface CreateRoomOptions {
   readonly nickname?: string;
   /** 偏好代表色 Hex（未指定則自動配置未使用的霓虹色）。 */
   readonly preferredColor?: string;
-  /** 本機 Mock 模式的 AI 機器人數量（正式後端可忽略）。 */
-  readonly botCount?: number;
 }
 
 /** 加入房間的選項參數。 */
@@ -134,8 +130,8 @@ export interface RoomSessionInfo {
   readonly isHost: boolean;
   /** 房間內目前的玩家清單快照。 */
   readonly players: BottlePushPlayer[];
-  /** 同步層運作模式：本機 Mock 或遠端正式後端。 */
-  readonly mode: 'mock' | 'remote';
+  /** 同步層運作模式（固定為線上即時連線）。 */
+  readonly mode: 'online';
 }
 
 /** 指標／觸控滑動軌跡的單一取樣點。 */
@@ -348,57 +344,24 @@ export interface MatchEndSummary {
   readonly standings: MatchStandingEntry[];
 }
 
-/** MockGameSync 產生 AI 機器人推瓶初速度時傳入的決策上下文。 */
-export interface MockBotPushContext {
-  /** 執行推瓶的 AI 機器人資料。 */
-  readonly bot: BottlePushPlayer;
-  /** 當前進行中的回合設定。 */
-  readonly round: RoundConfig;
-  /** 依當前目標距離與摩擦係數反推的正中杯墊理想初速度。 */
-  readonly idealVelocity: number;
-}
+/** 線上房間內部階段狀態。 */
+export type OnlineRoomPhase = 'idle' | 'waiting' | 'pushing' | 'resolving_wait' | 'champion';
 
-/** 建立 MockGameSync 實例時的設定選項。 */
-export interface MockGameSyncOptions {
-  /** 決定性 PRNG 種子（傳入數字時整場流程完全可重現）。 */
-  readonly seed?: number;
-  /** 自訂 [0, 1) 亂數函式（優先於 seed）。 */
-  readonly rng?: () => number;
-  /** AI 機器人數量（預設 3，範圍 0～7；連同本機玩家上限 8 人）。 */
-  readonly botCount?: number;
-  /** 快速模式：大幅縮短 AI 回應與回合轉場延遲，供自動化測試與快速體驗使用。 */
-  readonly fastMode?: boolean;
-  /** 覆寫每回合倒數毫秒數（預設為 roundTimeLimitSec * 1000 = 10_000）。 */
-  readonly roundTimeLimitMs?: number;
-  /** 覆寫 AI 推瓶延遲區間 [minMs, maxMs]。 */
-  readonly botPushDelayRangeMs?: readonly [number, number];
-  /** 覆寫回合結算後自動進入下一回合／冠軍結算的等待毫秒數。 */
-  readonly nextRoundDelayMs?: number;
+/** 建立線上 SupabaseGameSync 實例時的設定選項。 */
+export interface SupabaseGameSyncOptions {
   /** 預設建立房間的代碼長度（4～6，預設 4）。 */
   readonly roomCodeLength?: number;
-  /** 離線加入代碼時是否賦予本機玩家房主權限（預設 true，方便離線加入後直接開局）。 */
-  readonly joinAsHost?: boolean;
-  /** 是否嚴格要求 joinRoom 的代碼必須先存在於本實例（預設 false）。 */
-  readonly strictRoomLookup?: boolean;
-  /** 測試用鉤子：覆寫特定 AI 的推瓶初速度（回傳 null 表示棄權，undefined 使用內建 AI 分佈）。 */
-  readonly botVelocityOverride?: (context: MockBotPushContext) => number | null | undefined;
+  /** 覆寫每回合倒數毫秒數（預設為 roundTimeLimitSec * 1000 = 10_000）。 */
+  readonly roundTimeLimitMs?: number;
+  /** 覆寫回合結算後自動進入下一回合／冠軍結算的等待毫秒數（預設 4800ms）。 */
+  readonly nextRoundDelayMs?: number;
+  /** 加入房間時等待房主與 Presence 回應的逾時毫秒數（預設 1800ms）。 */
+  readonly joinProbeTimeoutMs?: number;
+  /** 訂閱頻道等待 SUBSCRIBED 的逾時毫秒數（預設 8000ms）。 */
+  readonly subscribeTimeoutMs?: number;
+  /** 自訂亂數函式（供單元測試注入決定性 RNG）。 */
+  readonly rng?: () => number;
+  /** 覆寫本機玩家識別碼（供測試使用；預設自動產生 UUID）。 */
+  readonly playerId?: string;
 }
 
-/** MockGameSync 內部房間階段狀態。 */
-export type MockRoomPhase = 'idle' | 'waiting' | 'pushing' | 'resolving_wait' | 'champion';
-
-/** MockGameSync 專屬測試與除錯控制介面（不外洩至正式 GameSync 契約）。 */
-export interface MockGameSyncControls {
-  /** 模擬本機玩家斷線（等待室移除並移交房主；回合中當回合棄權）。 */
-  simulateLocalDisconnect(): void;
-  /** 模擬指定玩家斷線（等待室移除並移交房主；回合中當回合棄權）。 */
-  simulatePlayerDisconnect(playerId: string): void;
-  /** 於等待室動態新增一位 AI 機器人（房間已滿或非等待室時回傳 null）。 */
-  simulateBotJoin(nickname?: string): BottlePushPlayer | null;
-  /** 預先登記一個「遊戲已進行中」的房間代碼，供測試拒絕中途加入。 */
-  registerStartedRoom(code: string): void;
-  /** 取得目前連線狀態快照。 */
-  getConnectionStatus(): ConnectionStatus;
-  /** 取得目前內部階段狀態快照。 */
-  getRoomPhase(): MockRoomPhase;
-}

@@ -1,30 +1,31 @@
 /**
- * 推酒瓶（Bottle Push）主頁面與狀態機協調器。
+ * 推酒瓶（Bottle Push）線上多人主頁面與狀態機協調器。
  *
  * 職責：
- * 1. 透過抽象介面 `GameSync` 驅動完整遊戲流程（大廳 → 等待室 → 回合開場 → 10 秒同步推瓶 →
- *    同步滑行回放 → 結算／淘汰「喝！」或平手加賽 → 冠軍慶祝與同房間再來一局）。
+ * 1. 透過線上同步層 `createSupabaseGameSync`（Supabase Realtime Broadcast + Presence）
+ *    驅動完整多人流程（線上大廳 → 等待室 → 回合開場 → 10 秒同步推瓶 → 同步滑行回放 →
+ *    結算／淘汰「喝！」或平手加賽 → 冠軍慶祝與同房間再來一局）。
  * 2. 串接 60fps 霓虹夜店 Canvas 舞台（`BottlePushCanvas`）與零檔案 Web Audio 合成音效引擎（`BottleAudio`）。
- * 3. 本頁完全獨立於既有「吹牛骰子」與調酒資料模組，且不依賴登入守門，
- *    使用者可立即以本機 Mock 模式體驗完整流程；日後只需於 `createBottlePushSync()` 單點替換正式後端即可。
+ * 3. 本頁完全獨立於既有「吹牛骰子」與調酒資料模組。
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useAuth } from '../../lib/authStore';
 import {
   BOTTLE_PUSH_CONFIG,
   GameSyncError,
   clamp,
   createBottleAudio,
-  createControllableMockGameSync,
+  createSupabaseGameSync,
+  isBottlePushOnlineAvailable,
 } from '../../lib/bottlePush';
 import type {
   BottleAudio,
   BottlePushPhase,
   BottlePushPlayer,
+  ConnectionStatus,
   GameSync,
   MatchEndSummary,
-  MockGameSyncControls,
   PlayerEliminatedEvent,
   RoundConfig,
   RoundResult,
@@ -33,30 +34,6 @@ import { BottlePushCanvas } from '../../components/bottlePush/BottlePushCanvas';
 import { GameHud } from '../../components/bottlePush/GameHud';
 import { LobbyView } from '../../components/bottlePush/LobbyView';
 import { ResultOverlays } from '../../components/bottlePush/ResultOverlays';
-
-/**
- * 建立推酒瓶同步層實例的單一工廠入口。
- *
- * 後端替換指南：
- * 若要改接正式 WebSocket / Supabase Realtime / Firebase 後端，
- * 只需將此函式改為回傳自訂的 `GameSync` 實作即可，其餘畫面與物理層皆無需修改。
- */
-function createBottlePushSync(options: {
-  fastMode: boolean;
-  roundTimeLimitMs?: number;
-  seed?: number;
-}): { sync: GameSync; mockControls: MockGameSyncControls | null } {
-  const { sync, controls } = createControllableMockGameSync({
-    fastMode: options.fastMode,
-    // 保留充足時間讓玩家完整欣賞同步滑行回放、虛線量測與「喝！」懲罰畫面
-    nextRoundDelayMs: options.fastMode ? 1800 : 4800,
-    ...(options.roundTimeLimitMs !== undefined
-      ? { roundTimeLimitMs: options.roundTimeLimitMs }
-      : {}),
-    ...(options.seed !== undefined ? { seed: options.seed } : {}),
-  });
-  return { sync, mockControls: controls };
-}
 
 /** 偵測系統「減少動態效果」偏好。 */
 function usePrefersReducedMotion(): boolean {
@@ -81,28 +58,16 @@ function usePrefersReducedMotion(): boolean {
 }
 
 /**
- * 推酒瓶主遊戲頁面。
+ * 推酒瓶線上多人主遊戲頁面。
  */
 export function BottlePushPage() {
-  const [searchParams] = useSearchParams();
-  const fastMode = searchParams.get('mockFast') === '1';
-  const customRoundMs = useMemo(() => {
-    const raw = searchParams.get('mockRoundMs');
-    if (!raw) return undefined;
-    const parsed = Number.parseInt(raw, 10);
-    return Number.isFinite(parsed) && parsed >= 1000 && parsed <= 30_000 ? parsed : undefined;
-  }, [searchParams]);
-  const customSeed = useMemo(() => {
-    const raw = searchParams.get('mockSeed');
-    if (!raw) return undefined;
-    const parsed = Number.parseInt(raw, 10);
-    return Number.isFinite(parsed) ? parsed : undefined;
-  }, [searchParams]);
-
+  const { displayName } = useAuth();
+  const onlineAvailable = isBottlePushOnlineAvailable();
   const reducedMotion = usePrefersReducedMotion();
 
   // --- 核心遊戲狀態 ---
   const [phase, setPhase] = useState<BottlePushPhase>('lobby');
+  const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('disconnected');
   const [roomCode, setRoomCode] = useState<string | null>(null);
   const [localPlayerId, setLocalPlayerId] = useState<string | null>(null);
   const [players, setPlayers] = useState<BottlePushPlayer[]>([]);
@@ -125,7 +90,6 @@ export function BottlePushPage() {
 
   // --- Sync 實例與計時器 Refs ---
   const syncRef = useRef<GameSync | null>(null);
-  const mockControlsRef = useRef<MockGameSyncControls | null>(null);
   const introTimerRef = useRef<number | null>(null);
   const replaySafetyTimerRef = useRef<number | null>(null);
   const pendingElimRef = useRef<PlayerEliminatedEvent | null>(null);
@@ -155,15 +119,12 @@ export function BottlePushPage() {
     audioRef.current?.setReducedMotion(reducedMotion);
   }, [reducedMotion]);
 
-  // 初始化 GameSync 連線與所有事件訂閱
+  // 初始化線上 SupabaseGameSync 實例與所有事件訂閱
   useEffect(() => {
-    const { sync, mockControls } = createBottlePushSync({
-      fastMode,
-      ...(customRoundMs !== undefined ? { roundTimeLimitMs: customRoundMs } : {}),
-      ...(customSeed !== undefined ? { seed: customSeed } : {}),
+    const sync = createSupabaseGameSync({
+      nextRoundDelayMs: 4800,
     });
     syncRef.current = sync;
-    mockControlsRef.current = mockControls;
 
     const clearPhaseTimers = () => {
       if (introTimerRef.current !== null) {
@@ -175,6 +136,10 @@ export function BottlePushPage() {
         replaySafetyTimerRef.current = null;
       }
     };
+
+    const unsubConn = sync.onConnectionChange((status) => {
+      setConnectionStatus(status);
+    });
 
     const unsubPlayers = sync.onPlayerList((nextPlayers) => {
       setPlayers(nextPlayers);
@@ -196,11 +161,10 @@ export function BottlePushPage() {
       setPhase('round_intro');
       triggerWipe();
 
-      const introMs = fastMode ? 140 : 850;
       introTimerRef.current = window.setTimeout(() => {
         introTimerRef.current = null;
         setPhase((current) => (current === 'round_intro' ? 'pushing' : current));
-      }, introMs);
+      }, 850);
     });
 
     const unsubRoundResult = sync.onRoundResult((result) => {
@@ -209,7 +173,6 @@ export function BottlePushPage() {
       setLocalPendingVelocity(null);
       setPhase('resolving');
 
-      // 啟動滑行摩擦音效（若有任何玩家滑行）
       const maxVel = result.results.reduce(
         (acc, r) => Math.max(acc, r.initialVelocity ?? 0),
         0,
@@ -220,7 +183,6 @@ export function BottlePushPage() {
       }
 
       // 安全保護計時：即使分頁切換導致 rAF 暫停，仍確保切換至結算面板
-      const safetyMs = fastMode ? 1200 : 2800;
       replaySafetyTimerRef.current = window.setTimeout(() => {
         replaySafetyTimerRef.current = null;
         if (slideSoundActiveRef.current) {
@@ -235,7 +197,7 @@ export function BottlePushPage() {
           }
           return 'round_end';
         });
-      }, safetyMs);
+      }, 2800);
     });
 
     const unsubEliminated = sync.onPlayerEliminated((event) => {
@@ -263,6 +225,7 @@ export function BottlePushPage() {
 
     return () => {
       clearPhaseTimers();
+      unsubConn();
       unsubPlayers();
       unsubRoundStart();
       unsubRoundResult();
@@ -270,9 +233,8 @@ export function BottlePushPage() {
       unsubMatchEnd();
       sync.dispose();
       syncRef.current = null;
-      mockControlsRef.current = null;
     };
-  }, [fastMode, customRoundMs, customSeed, triggerWipe]);
+  }, [triggerWipe]);
 
   // 10 秒同步倒數計時器（含最後 3 秒心跳音效）
   useEffect(() => {
@@ -340,7 +302,7 @@ export function BottlePushPage() {
   }, []);
 
   const handleCreateRoom = useCallback(
-    async (options: { nickname: string; preferredColor: string; botCount: number }) => {
+    async (options: { nickname: string; preferredColor: string }) => {
       const sync = syncRef.current;
       if (!sync) return;
       unlockAudio();
@@ -404,11 +366,6 @@ export function BottlePushPage() {
     }
   }, [unlockAudio]);
 
-  const handleAddBot = useCallback(() => {
-    unlockAudio();
-    mockControlsRef.current?.simulateBotJoin();
-  }, [unlockAudio]);
-
   const handleLeaveRoom = useCallback(async () => {
     const sync = syncRef.current;
     if (!sync) return;
@@ -437,6 +394,19 @@ export function BottlePushPage() {
     setPhase('lobby');
     triggerWipe();
   }, [triggerWipe]);
+
+  const handleReconnect = useCallback(async () => {
+    const sync = syncRef.current;
+    if (!sync) return;
+    setBusy(true);
+    try {
+      await sync.reconnect();
+    } catch (err) {
+      setLobbyError(err instanceof Error ? err.message : '重新連線失敗，請稍後再試。');
+    } finally {
+      setBusy(false);
+    }
+  }, []);
 
   const handlePlayAgain = useCallback(async () => {
     const sync = syncRef.current;
@@ -551,10 +521,27 @@ export function BottlePushPage() {
           />
         </div>
 
-        {/* 大廳與等待室 */}
+        {/* 斷線重連浮動提示列（僅於進房後若發生斷線時顯示） */}
+        {roomCode && connectionStatus === 'disconnected' ? (
+          <div className="absolute inset-x-3 top-14 z-35 flex items-center justify-between gap-2 rounded-xl border border-neon-pink/60 bg-night-900/90 px-3 py-2 text-xs text-neon-pink shadow-lg">
+            <span>即時連線中斷，請嘗試重新連線</span>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={handleReconnect}
+              className="rounded-lg bg-neon-pink/25 px-2.5 py-1 font-bold text-white hover:bg-neon-pink/40"
+            >
+              重連
+            </button>
+          </div>
+        ) : null}
+
+        {/* 線上大廳與等待室 */}
         {phase === 'lobby' || phase === 'waiting' ? (
           <LobbyView
             mode={phase}
+            onlineAvailable={onlineAvailable}
+            defaultNickname={displayName}
             roomCode={roomCode}
             localPlayerId={localPlayerId}
             players={players}
@@ -569,7 +556,6 @@ export function BottlePushPage() {
             onJoinRoom={handleJoinRoom}
             onStartGame={handleStartGame}
             onLeaveRoom={handleLeaveRoom}
-            onAddBot={mockControlsRef.current ? handleAddBot : undefined}
           />
         ) : (
           /* 遊戲中頂部 HUD */
