@@ -75,6 +75,7 @@ export default defineConfig({
         '**/tab-bar.spec.ts',
         '**/games.spec.ts',
         '**/games-play.spec.ts',
+        '**/bottle-push.spec.ts',
       ],
     },
     {
@@ -91,6 +92,7 @@ export default defineConfig({
         '**/easy.spec.ts',
         '**/tab-bar.spec.ts',
         '**/games.spec.ts',
+        '**/bottle-push.spec.ts',
       ],
     },
     {

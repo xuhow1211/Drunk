@@ -12,7 +12,7 @@ import { useCocktails } from '../hooks/useCocktails';
 import { getRecipeCollections } from '../lib/filters';
 import { prefetchRoute } from '../lib/routePrefetch';
 import { CountUp } from '../components/CountUp';
-import { DiceIcon, PuzzleIcon } from '../components/Icons';
+import { BottleIcon, DiceIcon, PuzzleIcon } from '../components/Icons';
 import { EntryCards } from '../components/EntryCards';
 import { Hero } from '../components/Hero';
 import { RecipeCard } from '../components/RecipeCard';
@@ -284,11 +284,33 @@ interface GameTile {
   ready: boolean;
   /** 狀態標籤文字。 */
   label: string;
+  /** 可點擊時的目標路由。 */
+  to?: string;
+  /** 磚格圖示類型。 */
+  icon?: 'dice' | 'bottle';
+  /** 自動化測試識別屬性。 */
+  testId?: string;
 }
 
 /** 預設的喝酒遊戲磚。 */
 const GAME_TILES: GameTile[] = [
-  { title: '吹牛骰子', note: '線上多人對戰，每人擲骰、喊牌比膽量', ready: true, label: '可玩' },
+  {
+    title: '吹牛骰子',
+    note: '線上多人對戰，每人擲骰、喊牌比膽量',
+    ready: true,
+    label: '可玩',
+    to: '/games',
+    icon: 'dice',
+  },
+  {
+    title: '推酒瓶',
+    note: '滑動控力推向霓虹杯墊，最遠或碎杯者喝一口',
+    ready: true,
+    label: '可玩',
+    to: '/games/bottle-push',
+    icon: 'bottle',
+    testId: 'game-tile-bottle-push',
+  },
   { title: '真心話大冒險', note: '旋轉酒瓶指到你，就輪到你', ready: false, label: '開發中' },
   { title: '國王遊戲', note: '抽牌當國王，指定喝法與懲罰', ready: false, label: '開發中' },
   { title: '酒後猜拳王', note: '猜拳連勝者指定下一攤喝什麼', ready: false, label: '開發中' },
@@ -320,17 +342,28 @@ function DrinkingGameSection() {
         {/* 手機 2 欄、平板 3 欄、桌機 4 欄：磚格一律整塊可點（開發中除外）；最多兩列，其餘收合 */}
         <div className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-4">
           {(expanded ? GAME_TILES : GAME_TILES.slice(0, COLLAPSED_COUNT)).map((tile) =>
-            tile.ready ? (
+            tile.ready && tile.to ? (
               <Link
                 key={tile.title}
-                to="/games"
-                onMouseEnter={() => prefetchRoute('/games')}
-                onFocus={() => prefetchRoute('/games')}
-                onTouchStart={() => prefetchRoute('/games')}
+                to={tile.to}
+                data-testid={tile.testId}
+                onMouseEnter={() => prefetchRoute(tile.to!)}
+                onFocus={() => prefetchRoute(tile.to!)}
+                onTouchStart={() => prefetchRoute(tile.to!)}
                 className="panel panel-hover flex flex-col gap-2 p-4 text-left sm:p-5"
               >
-                <span className="flex h-10 w-10 items-center justify-center rounded-full border border-neon-gold/50 bg-neon-gold/10 text-neon-gold">
-                  <DiceIcon width={22} height={22} />
+                <span
+                  className={
+                    tile.icon === 'bottle'
+                      ? 'flex h-10 w-10 items-center justify-center rounded-full border border-neon-pink/50 bg-neon-pink/15 text-neon-pink'
+                      : 'flex h-10 w-10 items-center justify-center rounded-full border border-neon-gold/50 bg-neon-gold/10 text-neon-gold'
+                  }
+                >
+                  {tile.icon === 'bottle' ? (
+                    <BottleIcon width={22} height={22} />
+                  ) : (
+                    <DiceIcon width={22} height={22} />
+                  )}
                 </span>
                 <span className="mt-1 flex items-center gap-2">
                   <span className="font-display text-base font-bold text-ink">{tile.title}</span>

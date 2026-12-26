@@ -45,6 +45,9 @@ const GameRoomPage = lazy(() =>
 const GamePlayPage = lazy(() =>
   import('./pages/games/GamePlayPage').then((module) => ({ default: module.GamePlayPage })),
 );
+const BottlePushPage = lazy(() =>
+  import('./pages/games/BottlePushPage').then((module) => ({ default: module.BottlePushPage })),
+);
 
 /** 懶載入路由切換時的輕量過渡畫面。 */
 function RouteFallback() {
@@ -227,6 +230,7 @@ function Shell() {
             />
             <Route path="/auth" element={<Auth />} />
             <Route path="/games" element={<GamesHome />} />
+            <Route path="/games/bottle-push" element={<BottlePushPage />} />
             <Route path="/games/room/:roomId" element={<GameRoomPage />} />
             <Route path="/games/play/:sessionId" element={<GamePlayPage />} />
             <Route path="*" element={<NotFound />} />

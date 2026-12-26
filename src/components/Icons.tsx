@@ -205,3 +205,66 @@ export function DiceIcon(props: IconProps) {
     </svg>
   );
 }
+
+/** 玻璃酒瓶：用於「推酒瓶」首頁入口與大廳標誌。 */
+export function BottleIcon(props: IconProps) {
+  return (
+    <svg {...base} {...props}>
+      <path d="M10 3h4v3.5l2.5 3.2V19a2 2 0 0 1-2 2h-5a2 2 0 0 1-2-2V9.7L10 6.5V3Z" />
+      <path d="M9.5 3h5" />
+      <path d="M7.5 14h9" />
+    </svg>
+  );
+}
+
+/** 皇冠：用於推酒瓶冠軍結算與房主徽章。 */
+export function CrownIcon(props: IconProps) {
+  return (
+    <svg {...base} {...props}>
+      <path d="m3.5 18 1.5-9 4.5 4L12 6l2.5 7 4.5-4 1.5 9H3.5Z" />
+      <path d="M5 20.5h14" />
+    </svg>
+  );
+}
+
+/** 複製：用於複製房間代碼。 */
+export function CopyIcon(props: IconProps) {
+  return (
+    <svg {...base} {...props}>
+      <rect x="9" y="9" width="11" height="11" rx="2" />
+      <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+    </svg>
+  );
+}
+
+/** 說明問號：用於遊戲規則彈窗按鈕。 */
+export function HelpCircleIcon(props: IconProps) {
+  return (
+    <svg {...base} {...props}>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M9.6 9.4a2.5 2.5 0 0 1 4.7 1.1c0 1.6-2.3 2-2.3 3.3" />
+      <circle cx="12" cy="17" r="0.8" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
+/** 離開：用於離開房間或返回按鈕。 */
+export function LogOutIcon(props: IconProps) {
+  return (
+    <svg {...base} {...props}>
+      <path d="M9 20H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h4" />
+      <path d="m16 17 5-5-5-5M21 12H9" />
+    </svg>
+  );
+}
+
+/** 重新開始：用於同房間再來一局按鈕。 */
+export function RefreshIcon(props: IconProps) {
+  return (
+    <svg {...base} {...props}>
+      <path d="M20 11a8 8 0 1 0 2 5.3" />
+      <path d="M20 4v7h-7" />
+    </svg>
+  );
+}
+

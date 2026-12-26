@@ -14,6 +14,7 @@ const ROUTE_LOADERS: Record<string, () => Promise<unknown>> = {
   '/match': () => import('../pages/Match'),
   '/auth': () => import('../pages/Auth'),
   '/games': () => import('../pages/games/GamesHome'),
+  '/games/bottle-push': () => import('../pages/games/BottlePushPage'),
 };
 
 /** 已觸發過預載的鍵值集合，避免重複呼叫。 */
